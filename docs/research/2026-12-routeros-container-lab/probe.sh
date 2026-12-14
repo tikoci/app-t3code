@@ -8,7 +8,7 @@
 # `nft`) are used when present, and the JSON records which `ip` ran.
 # Read-only, apart from the tests below, which clean up after themselves:
 # creating and deleting one link per type, a tmpfs mount in a temp dir, and
-# a short-lived listener.
+# a short-lived listener (only its own child is stopped).
 #
 # Usage: sh probe.sh [label] > result.json
 set -u
@@ -22,7 +22,7 @@ trap 'rm -rf "$tmp"' EXIT
 # characters; join lines with \n.
 jstr() {
 	printf '"'
-	tr -d '\000-\010\013\014\016-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}'
+	tr -d '\000-\010\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}'
 	printf '"'
 }
 js() { printf '%s' "$1" | jstr; }
@@ -41,7 +41,7 @@ try() { # try <name> <command...>
 	sep=,
 }
 
-printf '{"probe":"routeros-container-lab/probe.sh","version":1'
+printf '{"probe":"routeros-container-lab/probe.sh","version":2'
 printf ',"label":%s' "$(js "$label")"
 printf ',"date":%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ | jstr)"
 
@@ -150,12 +150,21 @@ if [ -e /dev/kvm ]; then
 		try kvm-qemu sh -c 'echo quit | timeout 20 qemu-system-x86_64 -accel kvm -M pc -S -display none -nodefaults -monitor stdio'
 	fi
 fi
-# A listener on a low port (0 < 1024): nc forms differ, so use what exists.
+# A listener on a low port (0 < 1024). Success means a socket in LISTEN on
+# port 80 (state 0A, port 0050 in /proc/net/tcp*), not just a quiet nc.
+listening80() { cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$2 ~ /:0050$/ && $4 == "0A" {f=1} END {exit !f}'; }
 if command -v nc >/dev/null 2>&1; then
-	(nc -l -p 80 >/dev/null 2>"$tmp/nc80" &) ; sleep 1
-	if grep -qiE 'denied|not permitted' "$tmp/nc80" 2>/dev/null; then r=1; else r=0; fi
-	printf '%s{"name":"listen-80","cmd":"nc -l -p 80","rc":%s,"out":%s}' "$sep" "$r" "$(head -n 2 "$tmp/nc80" | jstr)"
-	pkill -f 'nc -l -p 80' >/dev/null 2>&1
+	if listening80; then
+		r=2; echo "port 80 already in LISTEN before the test" >"$tmp/nc80"
+	else
+		nc -l -p 80 </dev/null >/dev/null 2>"$tmp/nc80" &
+		ncpid=$!
+		sleep 1
+		if listening80; then r=0; else r=1; fi
+		kill "$ncpid" >/dev/null 2>&1
+		wait "$ncpid" 2>/dev/null
+	fi
+	printf '%s{"name":"listen-80","cmd":"nc -l -p 80 (checked in /proc/net/tcp)","rc":%s,"out":%s}' "$sep" "$r" "$(head -n 2 "$tmp/nc80" | jstr)"
 	sep=,
 fi
 printf ']'
