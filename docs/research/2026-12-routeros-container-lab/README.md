@@ -279,9 +279,16 @@ Everything was removed afterwards. The app is back on its YAML, with no check.
      split in finding 3 applies. A string `test` is stored as-is. Unset keys
      are written as Docker's defaults. `disable: true` stores an empty
      command (off), and `["NONE"]` stores `NONE`.
-   - `restart:` is ignored. `always`, `on-failure` and `unless-stopped` all
-     left `restart-policy=no`, including the shipped
-     `app/t3code.tikapp.yaml`'s `unless-stopped`. There is no YAML key for
+   - `restart:` doesn't reach the container. With `always`, `on-failure`,
+     `unless-stopped`, `"no"` or no key at all, `restart-policy` stays `no`
+     (the shipped `app/t3code.tikapp.yaml` has `unless-stopped`). `/app`
+     restarts the service itself instead, whatever `restart:` says: an
+     enabled app's container was started again about 10 s after it exited
+     with status 1, after a clean exit 0, and after a manual
+     `/container/stop`. These were plain `*** start` lines with
+     `restart-count` 0, not the policy's `*** auto restart #n`
+     ([log](results/7.25.3-x86-chr-app-restart-log.txt)). Only
+     `disabled=yes` keeps an app stopped. There is no YAML key for
      `stop-on-unhealthy`, and `/app set` has no health or restart argument.
      `container_name:` is ignored too: the container is `app-<app name>`.
    - Setting a check with `/container/set` on an app's container works until
@@ -306,7 +313,8 @@ Everything was removed afterwards. The app is back on its YAML, with no check.
 ### What this means for app-t3code (to decide)
 
 Health is informational on an `/app`: RouterOS can show and log it, but
-`/app` can't be told to act on it (finding 7). The expected lasting way to
+`/app` can't be told to act on it (finding 7). `/app` already restarts a
+container that exits, so a check would add visibility, not recovery. The expected lasting way to
 give the app a check without a YAML change (which wipes the volume) is a
 `HEALTHCHECK` in the image, delivered by `/app/update`. That route is
 inferred (finding 8): before shipping, push a `:sha-` image with a

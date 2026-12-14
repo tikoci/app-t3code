@@ -32,6 +32,11 @@ Then install the app for production (HTTPS via `/ip/cloud` or your own domain):
 > change `use-https=yes` to `use-https=no`. Free-license CHR has no `/ip/cloud`
 > for certificate provisioning. CI and the test commands below use this setting.
 
+To stop the server, disable the app (`/app/set [find where name="t3code"]
+disabled=yes`). While the app is enabled, RouterOS starts its container
+again about 10 s after it exits or is stopped with `/container/stop`,
+whatever the YAML's `restart:` says (measured on 7.25.3, #7).
+
 Once the container is running, follow [Pairing with the web UI](#pairing-with-the-web-ui)
 to get its browser URL and a one-time pairing token. Storage persists on the
 app disk, so logins, the T3 database, and `~/projects` survive reboots.

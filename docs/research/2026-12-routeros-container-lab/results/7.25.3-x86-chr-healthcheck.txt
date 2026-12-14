@@ -163,6 +163,11 @@ from orca; centrs's REST/native upload caps at 60 KB and this CHR has no SSH key
   healthcheck-cmd=NONE  restart-policy=no  -> state running
 The shipped app/t3code.tikapp.yaml has `restart: unless-stopped`; its
 container shows restart-policy=no.
+9e. (later, app "rlab", alpine, command: sh -c "sleep 5; exit 1")
+  restart: unless-stopped, no key, and "no": restart-policy=no, restart-count 0,
+  yet /app starts the container again ~10 s after each exit. The same with
+  "exit 0", and after /container/stop of a long-running service.
+  Log: 7.25.3-x86-chr-app-restart-log.txt.
 
 ## 10. A check on the app's own container (app-t3code, 0.1.16-app.253)
 Timings as node through /container/shell (idle, KVM):
