@@ -1,0 +1,167 @@
+2026-12-14 21:22:58 container,info,debug lab-alpine: *** stop
+2026-12-14 21:22:58 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:22:58 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:22:58 container,info,debug lab-alpine: *** restart
+2026-12-14 21:22:58 container,info,debug lab-alpine: *** start
+2026-12-14 21:22:58 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:23:00 container,info,debug lab-alpine: *** healthy
+2026-12-14 21:24:19 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:24:59 container,info,debug lab-alpine: *** healthy
+2026-12-14 21:25:39 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:26:44 container,info,debug lab-alpine: *** stop
+2026-12-14 21:26:44 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:26:44 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:26:44 container,info,debug lab-alpine: *** restart
+2026-12-14 21:26:44 container,info,debug lab-alpine: *** start
+2026-12-14 21:26:44 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:27:14 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:27:37 container,info,debug lab-alpine: *** stop
+2026-12-14 21:27:37 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:27:37 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:27:37 container,info,debug lab-alpine: *** restart
+2026-12-14 21:27:37 container,info,debug lab-alpine: *** start
+2026-12-14 21:27:37 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:28:08 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:28:08 container,info,debug lab-alpine: *** stop on unhealty
+2026-12-14 21:28:08 container,info,debug lab-alpine: *** stop
+2026-12-14 21:28:08 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:28:08 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:28:39 container,info,debug lab-alpine: *** start
+2026-12-14 21:28:39 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:28:59 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:28:59 container,info,debug lab-alpine: *** stop on unhealty
+2026-12-14 21:28:59 container,info,debug lab-alpine: *** stop
+2026-12-14 21:28:59 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:28:59 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:28:59 container,info,debug lab-alpine: *** auto restart #1 in 0s
+2026-12-14 21:28:59 container,info,debug lab-alpine: *** start
+2026-12-14 21:28:59 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:29:13 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:29:13 container,info,debug lab-alpine: *** stop on unhealty
+2026-12-14 21:29:13 container,info,debug lab-alpine: *** stop
+2026-12-14 21:29:13 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:29:13 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:29:13 container,info,debug lab-alpine: *** auto restart #2 in 0s
+2026-12-14 21:29:13 container,info,debug lab-alpine: *** start
+2026-12-14 21:29:13 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:29:27 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:29:27 container,info,debug lab-alpine: *** stop on unhealty
+2026-12-14 21:29:27 container,info,debug lab-alpine: *** stop
+2026-12-14 21:29:27 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:29:27 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:29:27 container,info,debug lab-alpine: *** auto restart #3 in 0s
+2026-12-14 21:29:27 container,info,debug lab-alpine: *** start
+2026-12-14 21:29:27 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:29:42 container,info,debug lab-alpine: *** unhealty
+2026-12-14 21:29:42 container,info,debug lab-alpine: *** stop on unhealty
+2026-12-14 21:29:42 container,info,debug lab-alpine: *** stop
+2026-12-14 21:29:42 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:29:42 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:29:42 container,info,debug lab-alpine: *** max restart count 3 reached
+2026-12-14 21:30:40 container,info,debug app-hclab: *** repull
+2026-12-14 21:30:40 container,info,debug app-hclab: *** downloading and extracting remote image: registry=registry-1.docker.io nspace=library name=alpine tag=3.22 arch=amd64
+2026-12-14 21:30:42 container,info,debug app-hclab: *** layer /flash/rw/disk/pcie1/apps/hclab/sha256_710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72.tar.gzip size: 3794375 download/extract
+2026-12-14 21:30:43 container,info,debug app-hclab: *** download/extract done
+2026-12-14 21:30:43 container,info,debug app-hclab: *** start
+2026-12-14 21:30:43 container,info,debug app-hclab: *** started sleep 2147483647
+2026-12-14 21:31:14 container,info,debug app-hclab: *** unhealty
+2026-12-14 21:31:35 container,info,debug app-hclab: *** healthy
+2026-12-14 21:31:55 container,info,debug app-hclab: *** unhealty
+2026-12-14 21:32:17 container,info,debug lab-alpine: *** start
+2026-12-14 21:32:17 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:32:27 container,info,debug lab-alpine: *** healthy
+2026-12-14 21:32:55 container,info,debug lab-alpine: *** stop
+2026-12-14 21:32:55 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:32:55 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:32:55 container,info,debug lab-alpine: *** restart
+2026-12-14 21:32:55 container,info,debug lab-alpine: *** start
+2026-12-14 21:32:55 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:33:01 container,info,debug lab-alpine: *** healthy
+2026-12-14 21:33:21 container,info,debug lab-alpine: *** stop
+2026-12-14 21:33:21 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:33:21 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:33:21 container,info,debug lab-alpine: *** restart
+2026-12-14 21:33:21 container,info,debug lab-alpine: *** start
+2026-12-14 21:33:21 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:33:26 container,info,debug lab-alpine: *** healthy
+2026-12-14 21:34:13 container,info,debug lab-hcimg: *** repull
+2026-12-14 21:34:13 container,info,debug lab-hcimg: *** extracting tar archived image: hcimg.tar
+2026-12-14 21:34:13 container,error,debug lab-hcimg: download/extract error: no config found in manifest
+2026-12-14 21:35:18 container,info,debug lab-hcimg: *** removing files
+2026-12-14 21:35:18 container,info,debug lab-hcimg: *** remove done
+2026-12-14 21:35:18 container,info,debug lab-hcimg: *** repull
+2026-12-14 21:35:18 container,info,debug lab-hcimg: *** extracting tar archived image: hcimg2.tar
+2026-12-14 21:35:19 container,info,debug lab-hcimg: *** download/extract done
+2026-12-14 21:35:27 container,info,debug lab-hcimg: *** start
+2026-12-14 21:35:27 container,info,debug lab-hcimg: *** started sleep 2147483647
+2026-12-14 21:35:58 container,info,debug lab-hcimg: *** healthy
+2026-12-14 21:36:14 container,info,debug lab-hcimg: *** stop
+2026-12-14 21:36:14 container,info,debug lab-hcimg: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:36:14 container,error,debug lab-hcimg: exited with signal 9 (Killed)
+2026-12-14 21:36:14 container,info,debug lab-hcimg: *** restart
+2026-12-14 21:36:14 container,info,debug lab-hcimg: *** start
+2026-12-14 21:36:14 container,info,debug lab-hcimg: *** started sleep 2147483647
+2026-12-14 21:36:54 container,info,debug app-hclab: *** stop
+2026-12-14 21:36:54 container,info,debug app-hclab: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:36:54 container,error,debug app-hclab: exited with signal 9 (Killed)
+2026-12-14 21:36:54 container,info,debug app-hclab: *** removing files
+2026-12-14 21:36:54 container,info,debug app-hclab: *** remove done
+2026-12-14 21:36:55 container,info,debug app-hclab: *** repull
+2026-12-14 21:36:55 container,info,debug app-hclab: *** downloading and extracting remote image: registry=registry-1.docker.io nspace=library name=alpine tag=3.22 arch=amd64
+2026-12-14 21:36:56 container,info,debug app-hclab: *** layer sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72 size: 3794375 already downloaded
+2026-12-14 21:36:56 container,info,debug app-hclab: *** download/extract done
+2026-12-14 21:36:56 container,info,debug app-hclab: *** start
+2026-12-14 21:36:56 container,info,debug app-hclab: *** started sleep 2147483647
+2026-12-14 21:37:03 container,info,debug app-hclab: *** healthy
+2026-12-14 21:37:22 container,info,debug app-hclab: *** stop
+2026-12-14 21:37:22 container,info,debug app-hclab: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:37:22 container,error,debug app-hclab: exited with signal 9 (Killed)
+2026-12-14 21:37:22 container,info,debug app-hclab: *** removing files
+2026-12-14 21:37:22 container,info,debug app-hclab: *** remove done
+2026-12-14 21:37:23 container,info,debug app-hclab: *** repull
+2026-12-14 21:37:23 container,info,debug app-hclab: *** downloading and extracting remote image: registry=registry-1.docker.io nspace=library name=alpine tag=3.22 arch=amd64
+2026-12-14 21:37:23 container,info,debug app-hclab: *** removing files
+2026-12-14 21:37:23 container,info,debug app-hclab: *** remove done
+2026-12-14 21:37:24 container,info,debug app-hclab: *** repull
+2026-12-14 21:37:24 container,info,debug app-hclab: *** downloading and extracting remote image: registry=registry-1.docker.io nspace=library name=alpine tag=3.22 arch=amd64
+2026-12-14 21:37:25 container,info,debug app-hclab: *** layer sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72 size: 3794375 already downloaded
+2026-12-14 21:37:25 container,info,debug app-hclab: *** download/extract done
+2026-12-14 21:37:25 container,info,debug app-hclab: *** start
+2026-12-14 21:37:25 container,info,debug app-hclab: *** started sleep 2147483647
+2026-12-14 21:37:39 container,info,debug lab-hcimg: *** stop
+2026-12-14 21:37:39 container,info,debug lab-hcimg: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:37:39 container,error,debug lab-hcimg: exited with signal 9 (Killed)
+2026-12-14 21:37:39 container,info,debug lab-hcimg: *** restart
+2026-12-14 21:37:39 container,info,debug lab-hcimg: *** start
+2026-12-14 21:37:39 container,info,debug lab-hcimg: *** started sleep 2147483647
+2026-12-14 21:37:57 container,info,debug lab-hcimg: *** stop
+2026-12-14 21:37:57 container,info,debug lab-hcimg: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:37:57 container,error,debug lab-hcimg: exited with signal 9 (Killed)
+2026-12-14 21:37:58 container,info,debug lab-hcimg: *** restart
+2026-12-14 21:37:58 container,info,debug lab-hcimg: *** start
+2026-12-14 21:37:58 container,info,debug lab-hcimg: *** started sleep 2147483647
+2026-12-14 21:38:00 container,info,debug lab-hcimg: *** healthy
+2026-12-14 21:38:22 container,info,debug lab-hcimg: *** stop
+2026-12-14 21:38:22 container,info,debug lab-hcimg: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:38:22 container,error,debug lab-hcimg: exited with signal 9 (Killed)
+2026-12-14 21:38:22 container,info,debug lab-hcimg: *** restart
+2026-12-14 21:38:22 container,info,debug lab-hcimg: *** start
+2026-12-14 21:38:22 container,info,debug lab-hcimg: *** started sleep 2147483647
+2026-12-14 21:38:24 container,info,debug lab-hcimg: *** healthy
+2026-12-14 21:38:58 container,info,debug app-t3code: *** stop
+2026-12-14 21:38:58 container,error,debug app-t3code: exited with status 130
+2026-12-14 21:38:58 container,info,debug app-t3code: *** restart
+2026-12-14 21:38:58 container,info,debug app-t3code: *** start
+2026-12-14 21:38:58 container,info,debug app-t3code: *** started /usr/local/bin/t3code-init /docker-entrypoint.sh t3 serve
+2026-12-14 21:39:01 container,info,debug app-t3code: *** healthy
+2026-12-14 21:39:37 container,info,debug app-t3code: *** stop
+2026-12-14 21:39:37 container,error,debug app-t3code: exited with status 130
+2026-12-14 21:39:42 container,info,debug app-t3code: *** start
+2026-12-14 21:39:42 container,info,debug app-t3code: *** started /usr/local/bin/t3code-init /docker-entrypoint.sh t3 serve
+2026-12-14 21:40:30 container,info,debug lab-alpine: *** stop
+2026-12-14 21:40:30 container,info,debug lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+2026-12-14 21:40:30 container,error,debug lab-alpine: exited with signal 9 (Killed)
+2026-12-14 21:40:30 container,info,debug lab-alpine: *** restart
+2026-12-14 21:40:30 container,info,debug lab-alpine: *** start
+2026-12-14 21:40:30 container,info,debug lab-alpine: *** started sleep 2147483647
+2026-12-14 21:40:35 container,info,debug lab-alpine: *** healthy

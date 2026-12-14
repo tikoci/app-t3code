@@ -1,0 +1,177 @@
+# RouterOS 7.25.3 x86 CHR (up016), 2026-12-14: container health checks
+# Commands through centrs (execute, retrieve, api); outputs as RouterOS gave them,
+# trimmed to the fields that matter. "state" is the /container flag that was
+# "true" (running, starting-with-healthcheck, healthy, unhealthy, stopped).
+# The container log for the whole session is 7.25.3-x86-chr-healthcheck-log.txt.
+
+## The arguments: /console/inspect request=child path=container,set
+healthcheck-cmd healthcheck-interval healthcheck-retries healthcheck-start-interval
+healthcheck-start-period healthcheck-status healthcheck-timeout stop-on-unhealthy
+restart-policy restart-interval restart-max-count (among the others)
+request=syntax:
+  healthcheck-cmd             string value
+  healthcheck-interval        1s..7w17h2m47s295ms (time interval)
+  healthcheck-retries         1..4294967295 (integer number)
+  healthcheck-start-interval  1s..7w17h2m47s295ms
+  healthcheck-start-period    time interval
+  healthcheck-timeout         1s..7w17h2m47s295ms
+  restart-max-count           0..4294967295
+request=completion:
+  stop-on-unhealthy=  no yes
+  restart-policy=     always no on-failure
+/app set/add: no healthcheck, stop-on-unhealthy or restart argument (only yaml=).
+
+## State flags: /console/inspect request=completion input="/container/print where "
+... running starting starting-with-healthcheck healthy unhealthy stopped stopping
+deleting downloading/extracting download/extract failed ...
+With a health check, `running` is never set; the container goes
+starting-with-healthcheck -> healthy | unhealthy. /container/print terse:
+  0 H ... name=lab-alpine ...
+  1 R ... name=lab-alpine-priv ...
+/container/print count-only where running   -> 2   (app-t3code, lab-alpine-priv)
+/container/print count-only where healthy   -> 1   (lab-alpine)
+
+## Image defaults (no HEALTHCHECK in alpine or app-t3code)
+default-healthcheck-cmd=""  default-healthcheck-interval=30s
+default-healthcheck-retries=3  default-healthcheck-start-interval=5s
+default-healthcheck-start-period=0ms  default-healthcheck-timeout=30s
+restart-policy=no  restart-interval=0s  restart-max-count=0  stop-on-unhealthy=false
+
+## 1. A check on a running plain container (lab-alpine, alpine:3.22, user root)
+/container/set [find where name=lab-alpine] healthcheck-cmd="/hc.sh a b"
+  healthcheck-interval=10s healthcheck-start-period=20s
+  healthcheck-start-interval=2s healthcheck-timeout=5s healthcheck-retries=2
+log: *** stop / signal 15 (Terminated) not caught, kill immediately /
+     *** restart / *** start / *** started sleep 2147483647   (21:22:58)
+     *** healthy                                               (21:23:00)
+healthcheck-status: "good, output: hc stdout line 1797283384\nhc stderr line\n"
+/tmp/hc.log (epoch uid pid ppid cwd home argv):
+  1797283380 uid=0 pid=2 ppid=0 cwd=/ home= argv=a b
+  1797283382 ... every 2 s ... 1797283399        (start period, start-interval)
+  1797283409 uid=0 pid=92 ppid=0 cwd=/ home= argv=a b
+  1797283419 uid=0 pid=101 ppid=0 cwd=/ home= argv=a b   (then every 10 s)
+ps during the check: PID 1 sleep 2147483647; the check's PPID is 0.
+
+## 2. Failing: echo 1 > /tmp/hc-exit
+21:24:10 healthy    failed with exit code 1, tries 1/2, output: ...
+21:24:20 healthy    failed with exit code 1, tries 2/2, output: ...
+21:24:31 unhealthy  failed with exit code 1, tries 3/2, output: ...
+21:24:47 unhealthy  failed with exit code 1, tries 4/2, output: ...
+log: *** unhealty   (21:24:19; RouterOS's spelling)
+Recovery: echo 0 > /tmp/hc-exit
+21:25:00 healthy    good, output: ...          log: *** healthy (21:24:59)
+
+## 3. Timeout: echo 8 > /tmp/hc-sleep (timeout 5 s)
+21:25:25 healthy    timeout, tries 1/2, output: hc stdout line 1797283519|hc stderr line|
+21:25:44 unhealthy  timeout, tries 2/2, output: ...
+Checks started at 1797283519, 534, 549: interval + timeout apart.
+echo 40 > /tmp/hc-sleep, then ps -o pid,ppid,stat,etime,args:
+    1     0 S     3:42   sleep 2147483647
+  229     0 S     0:36   {hc.sh} /bin/sh /hc.sh a b
+  236   229 S     0:36   sleep 40
+  237     0 S     0:21   {hc.sh} /bin/sh /hc.sh a b
+  244   237 S     0:21   sleep 40
+  252     0 S     0:06   {hc.sh} /bin/sh /hc.sh a b
+  259   252 S     0:06   sleep 40
+A timed-out check is not killed: three checks were running at once, each
+past its 5 s timeout.
+
+## 4. The command string goes to the image's shell
+/container/set ... healthcheck-cmd="echo home=\$HOME shell=\$0; test -f /tmp/hc-ok || exit 7"
+21:26:47 starting-with-healthcheck  failed with exit code 7, within start period, ignore, output: home= shell=/bin/sh|
+21:27:07 starting-with-healthcheck  failed with exit code 7, tries 1/2, ...
+21:27:20 unhealthy                  failed with exit code 7, tries 2/2, ...
+(default-shell is "/bin/sh -c". Failures inside the start period are ignored.)
+
+## 5. stop-on-unhealthy=yes, restart-policy=no
+21:28:02 starting-with-healthcheck  failed with exit code 7, tries 1/2
+21:28:08 stopped                    failed with exit code 7, tries 2/2
+log: *** unhealty / *** stop on unhealty / *** stop /
+     signal 15 (Terminated) not caught, kill immediately / exited with signal 9 (Killed)
+It stays stopped.
+
+## 6. stop-on-unhealthy=yes, restart-policy=on-failure, restart-max-count=3
+/container/set ... restart-policy=on-failure restart-max-count=3 healthcheck-start-period=4s
+/container/start ...
+log, three times:
+  *** unhealty / *** stop on unhealty / *** stop / ... exited with signal 9 (Killed)
+  *** auto restart #1 in 0s / *** start / *** started sleep 2147483647
+then: *** max restart count 3 reached   (restart-count=3, state stopped)
+
+## 7. Exec form and commas (plain container)
+healthcheck-cmd="CMD,/usr/bin/printf,<%s>,a b,c\$HOME"
+  -> good, output: <a b><c$HOME>          (argv split at commas, no shell)
+healthcheck-cmd="CMD-SHELL,printf '<%s>' a,b x"
+  -> good, output: <a>                    (cut at the comma)
+healthcheck-cmd (plain string) "echo str-form sh=$0, comma; true"   (from /app YAML, 9b)
+  -> good, output: str-form sh=/bin/sh, comma   (the comma survives)
+healthcheck-cmd=NONE                -> state running, no checks
+healthcheck-cmd="" (set to empty)   -> state running, no checks, even with an image HEALTHCHECK
+/container/unset ... value-name=healthcheck-cmd -> the image's check runs again
+(unset takes one value-name per call; a comma list is rejected.)
+
+## 8. The image's HEALTHCHECK
+Dockerfile (Docker 29.9 on orca):
+  FROM alpine:3.22
+  HEALTHCHECK --interval=7s --timeout=3s --start-period=9s --start-interval=2s --retries=4 \
+    CMD ["/bin/sh", "-c", "echo image-hc uid=$(id -u); test -f /tmp/hc-ok"]
+  CMD ["sleep", "2147483647"]
+docker save (multi-platform index) -> /container/add file=...
+  log: download/extract error: no config found in manifest
+docker save --platform linux/amd64 -> /container/add file=... (fetched over HTTP
+from orca; centrs's REST/native upload caps at 60 KB and this CHR has no SSH key)
+  default-healthcheck-cmd=CMD,/bin/sh,-c,echo image-hc uid=$(id -u); test -f /tmp/hc-ok
+  default-healthcheck-interval=7s retries=4 start-interval=2s start-period=9s timeout=3s
+/container/start, healthcheck-cmd unset:
+  21:35:31 starting-with-healthcheck  failed with exit code 1, within start period, ignore, output: image-hc uid=0|
+  21:35:39 starting-with-healthcheck  failed with exit code 1, tries 1/4
+  touch /tmp/hc-ok
+  21:36:01 healthy  good, output: image-hc uid=0|
+
+## 9. /app YAML (a throwaway app "hclab", alpine:3.22, user "1000:1000")
+9a. healthcheck:
+      test: ["CMD-SHELL", "echo uid=$(id -u) home=$HOME sh=$0; test -f /tmp/hc-ok"]
+      interval: 10s, timeout: 5s, retries: 2, start_period: 20s, start_interval: 3s
+    restart: on-failure
+    container_name: hclab
+  PUT accepted. Container fields after enable:
+    name=app-hclab (container_name ignored)
+    healthcheck-cmd=CMD-SHELL,echo uid=$(id -u) home=$HOME sh=$0; test -f /tmp/hc-ok
+    healthcheck-interval=10s retries=2 start-interval=3s start-period=20s timeout=5s
+    restart-policy=no  stop-on-unhealthy=false
+  status: failed with exit code 1, within start period, ignore, output: uid=1000 home= sh=/bin/sh|
+  touch /tmp/hc-ok -> healthy; rm -> unhealthy after 2 tries.
+  /app fields meanwhile: running=true status="" (healthy and unhealthy alike);
+  /app/print terse flags: "Rc".
+9b. test: "echo str-form sh=$0, comma; true", interval: 7s; restart: always
+  healthcheck-cmd=echo str-form sh=$0, comma; true  interval=7s retries=3
+  start-interval=5s start-period=0ms timeout=30s  restart-policy=no
+9c. test: ["CMD", "true"], disable: true; restart: on-failure
+  healthcheck-cmd="" (set, so no check)  restart-policy=no
+9d. test: ["NONE"]; restart: unless-stopped
+  healthcheck-cmd=NONE  restart-policy=no  -> state running
+The shipped app/t3code.tikapp.yaml has `restart: unless-stopped`; its
+container shows restart-policy=no.
+
+## 10. A check on the app's own container (app-t3code, 0.1.16-app.253)
+Timings as node through /container/shell (idle, KVM):
+  curl -fsS -m 5 -o /dev/null http://127.0.0.1:3773/.well-known/t3/environment -> 200, 49 ms
+  t3app status --json -> exit 0, 200 ms
+/container/set [find where name=app-t3code] healthcheck-cmd="curl -fsS -m 5 -o /dev/null
+  http://127.0.0.1:3773/.well-known/t3/environment && echo ok uid=\$(id -u)"
+  healthcheck-interval=15s healthcheck-start-period=90s healthcheck-start-interval=3s healthcheck-timeout=10s
+log: *** stop / exited with status 130 / *** restart / *** start /
+     *** started /usr/local/bin/t3code-init /docker-entrypoint.sh t3 serve (21:38:58)
+     *** healthy (21:39:01)
+status: good, output: ok uid=1000
+/app/set [find where name="t3code"] disabled=yes, then disabled=no:
+  container .id unchanged (*1); every healthcheck-* field gone; state running.
+The app's container is rebuilt from the app's YAML on enable, so a
+/container-level check on an /app does not last.
+
+## 11. Output kept in healthcheck-status
+A check printing 2760 characters (60 records of 46; the \n escape was lost in
+quoting, so it came out as one line):
+  healthcheck-status is 1048 characters: "good, output: " plus the first 1034 characters,
+  no marker. The container log (logging=yes on the image container) has no check output;
+  only the transitions (*** healthy, *** unhealty, *** stop on unhealty).
