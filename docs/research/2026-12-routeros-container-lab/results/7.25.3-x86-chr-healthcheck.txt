@@ -58,6 +58,11 @@ ps during the check: PID 1 sleep 2147483647; the check's PPID is 0.
 21:24:31 unhealthy  failed with exit code 1, tries 3/2, output: ...
 21:24:47 unhealthy  failed with exit code 1, tries 4/2, output: ...
 log: *** unhealty   (21:24:19; RouterOS's spelling)
+As recorded: the 21:24:20 read already had "tries 2/2" in healthcheck-status
+but the healthy flag; the log puts the transition at 21:24:19, and the next
+read (21:24:31) is unhealthy. Each read is one /container print taken over
+about a second, stamped when it returned, so the flag may lag the status
+string in a single read. Left as captured.
 Recovery: echo 0 > /tmp/hc-exit
 21:25:00 healthy    good, output: ...          log: *** healthy (21:24:59)
 
@@ -109,6 +114,12 @@ healthcheck-cmd=NONE                -> state running, no checks
 healthcheck-cmd="" (set to empty)   -> state running, no checks, even with an image HEALTHCHECK
 /container/unset ... value-name=healthcheck-cmd -> the image's check runs again
 (unset takes one value-name per call; a comma list is rejected.)
+
+## 7b. What the check process sees (lab-hcimg, from 8, after the image check)
+/container/set [find where name=lab-hcimg] env="HCVAR=hello,HOME=/root" workdir=/tmp
+  healthcheck-cmd="echo path=\$PATH var=\$HCVAR home=\$HOME cwd=\$(pwd) umask=\$(umask) ppid=\$PPID"
+21:38:26 healthy  good, output: path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin var=hello home=/root cwd=/tmp umask=0000 ppid=0|
+(PATH is the image config's; HCVAR and HOME come from env=, cwd from workdir=.)
 
 ## 8. The image's HEALTHCHECK
 Dockerfile (Docker 29.9 on orca):

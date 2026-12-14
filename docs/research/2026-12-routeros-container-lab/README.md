@@ -213,20 +213,25 @@ Everything was removed afterwards. The app is back on its YAML, with no check.
 
 ### Findings
 
-1. **RouterOS runs Docker-style health checks.** `/container` has
-   `healthcheck-cmd`, `-interval`, `-timeout`, `-retries`, `-start-period` and
-   `-start-interval`, and `default-healthcheck-*` fields copied from the
-   image config. The defaults are Docker's: 30 s, 30 s, 3, 0 and 5 s. The
-   timing behaves like Docker's:
-   - checks run every `start-interval` during the start period, then every
-     `interval`
+1. **RouterOS runs Docker-style health checks, with its own timing.**
+   `/container` has `healthcheck-cmd`, `-interval`, `-timeout`, `-retries`,
+   `-start-period` and `-start-interval`, and `default-healthcheck-*` fields
+   copied from the image config. The defaults are Docker's: 30 s, 30 s, 3, 0
+   and 5 s. The timing measured:
+   - checks run every `start-interval` for the whole start period, even
+     after the first one passed (healthy at 2 s, checks every 2 s until
+     20 s), then every `interval`. Docker switches to `interval` as soon as
+     a check passes; RouterOS didn't.
    - failures inside the start period are ignored ("within start period,
-     ignore")
+     ignore"). Only runs whose checks failed from the start were measured;
+     whether an early pass ends that grace, as in Docker, is untested.
    - `retries` failures in a row make the container unhealthy, and one
      passing check makes it healthy again
    - after a timeout, the next check starts `interval` after the timeout
 
-   Changing any `healthcheck-*` field restarts the container.
+   Every health-check change recorded here restarted the container. Each
+   of them changed the command; a change to a timing field alone wasn't
+   isolated.
 2. **A health check replaces the `running` flag.** A container with a
    check goes `starting-with-healthcheck` → `healthy` or `unhealthy`, and
    `running` is never set. `/container/print where running` doesn't count it,
@@ -236,10 +241,13 @@ Everything was removed afterwards. The app is back on its YAML, with no check.
 3. **The check runs like `/container/shell`.** It is started from outside
    the container (PPID 0), not as a child of PID 1, so `t3code-init` never
    sees it. It runs as the container's user (`user:` in the YAML; `node`,
-   uid 1000, in the app), with the container's environment and working
-   directory, and with umask `0000`. Its form decides how it runs:
-   - A plain string runs through the image's shell (`/bin/sh -c` for
-     Alpine, the image's `SHELL` otherwise). Commas in it are safe.
+   uid 1000, in the app). On a container with `env=` and `workdir=` set, a
+   check saw the env (`HCVAR`, `HOME`, the image's `PATH`), the working
+   directory and umask `0000` (evidence 7b). Its form decides how it runs:
+   - A plain string runs through a shell: `/bin/sh` for Alpine, whose
+     `default-shell` is `/bin/sh -c`. Whether RouterOS uses an image's own
+     `SHELL` (the app's is `/bin/bash -o pipefail -c`) is untested. Commas
+     in a plain string are safe.
    - `CMD,<arg>,<arg>…` runs without a shell, with the arguments split at
      each comma.
    - `CMD-SHELL,<command>` runs `<command>` through the shell, but it is
@@ -298,9 +306,11 @@ Everything was removed afterwards. The app is back on its YAML, with no check.
 ### What this means for app-t3code (to decide)
 
 Health is informational on an `/app`: RouterOS can show and log it, but
-`/app` can't be told to act on it (finding 7). The only lasting way to give
-the app a check without a YAML change (which wipes the volume) is a
-`HEALTHCHECK` in the image, which `/app/update` delivers.
+`/app` can't be told to act on it (finding 7). The expected lasting way to
+give the app a check without a YAML change (which wipes the volume) is a
+`HEALTHCHECK` in the image, delivered by `/app/update`. That route is
+inferred (finding 8): before shipping, push a `:sha-` image with a
+`HEALTHCHECK` and see `/app/update` bring the check to an installed app.
 
 What one would give operators:
 
@@ -313,12 +323,15 @@ What one would give operators:
 What it would cost or change:
 
 - **The `running` flag goes away** (finding 2). `test/integration/app-install.test.ts`
-  and the `chr-app-lab` skill poll `.running == "true"` and need to accept
-  `healthy` first. Operators' scripts that use `where running` would miss
-  the app.
+  and the `chr-app-lab` skill poll `.running == "true"`, and README's
+  integration-test steps describe the same poll; all need to accept
+  `healthy`. Operators' scripts that use `where running` would miss the app.
 - **No lasting opt-out.** Turning it off takes `healthcheck: disable: true`
-  in YAML (a wipe) or `/container/set`, which doesn't last. An
-  environment switch read by the check itself is the workable form.
+  in YAML (a wipe) or `/container/set`, which doesn't last. An environment
+  switch read by the check can only skip the check's work and pass: RouterOS
+  still starts it every interval, and the container still shows
+  `healthy` instead of `running`, so it doesn't help scripts that look for
+  `running`.
 - **A process every interval.** curl to T3's well-known endpoint took 49 ms
   and `t3app status --json` 200 ms as `node` on idle x86 KVM. arm64 is
   unmeasured (`t3app status` takes about 6 s under TCG).
@@ -336,9 +349,11 @@ issue, not part of this research.
 
 ## Still to do (#7 plan)
 
-- **Phase 2 (health checks) is done** on x86, apart from an image
-  `HEALTHCHECK` delivered to an `/app` from a registry, and the cost of a
-  check on arm64.
+- **Phase 2 (health checks) is done** on x86. Still open: an image
+  `HEALTHCHECK` delivered to an `/app` from a registry by `/app/update`,
+  whether the check uses an image's own `SHELL`, whether an early pass ends
+  the start-period grace, a timing-only change restarting the container, and
+  the cost of a check on arm64.
 - **Phase 1 is done.** One combination is not measured: a non-root user in
   a privileged container *of the app image*, on capabilities and on cgroup
   writes. Getting there takes either new YAML on the app (which wipes its
