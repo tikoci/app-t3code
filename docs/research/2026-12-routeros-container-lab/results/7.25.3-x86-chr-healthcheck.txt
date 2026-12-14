@@ -146,7 +146,7 @@ from orca; centrs's REST/native upload caps at 60 KB and this CHR has no SSH key
     restart: on-failure
     container_name: hclab
   PUT accepted. Container fields after enable:
-    name=app-hclab (container_name ignored)
+    name=app-hclab (app and container_name both "hclab": see 9f)
     healthcheck-cmd=CMD-SHELL,echo uid=$(id -u) home=$HOME sh=$0; test -f /tmp/hc-ok
     healthcheck-interval=10s retries=2 start-interval=3s start-period=20s timeout=5s
     restart-policy=no  stop-on-unhealthy=false
@@ -168,6 +168,10 @@ container shows restart-policy=no.
   yet /app starts the container again ~10 s after each exit. The same with
   "exit 0", and after /container/stop of a long-running service.
   Log: 7.25.3-x86-chr-app-restart-log.txt.
+9f. app "cnlab", service "svc" with container_name: zzname
+  container-command-lines before enable: svc:none:alpine:3.22:sleep 2147483647
+  after enable: svc:app-cnlab:alpine:3.22:sleep 2147483647; /container name app-cnlab.
+  container_name is not used.
 
 ## 10. A check on the app's own container (app-t3code, 0.1.16-app.253)
 Timings as node through /container/shell (idle, KVM):

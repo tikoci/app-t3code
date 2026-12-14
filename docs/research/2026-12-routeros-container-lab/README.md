@@ -290,7 +290,8 @@ Everything was removed afterwards. The app is back on its YAML, with no check.
      ([log](results/7.25.3-x86-chr-app-restart-log.txt)). Only
      `disabled=yes` keeps an app stopped. There is no YAML key for
      `stop-on-unhealthy`, and `/app set` has no health or restart argument.
-     `container_name:` is ignored too: the container is `app-<app name>`.
+     `container_name:` is ignored too: with `container_name: zzname` in app
+     `cnlab`, the container was `app-cnlab`.
    - Setting a check with `/container/set` on an app's container works until
      the next `/app` enable, which rebuilds the container from the app's YAML.
      A check set on `app-t3code` ran, as uid 1000, and was gone after
