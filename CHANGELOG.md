@@ -14,6 +14,10 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+## 0.1.16-app.253 — 2026-12-14
+
+`sha-1bf27c0`.
+
 - T3 Code 0.1.16 (#68). The image now ships upstream
   [v0.1.16](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16)
   (0.1.12 through 0.1.15 are included); `:0.1`, `:0` and `:latest` move to
