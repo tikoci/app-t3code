@@ -385,8 +385,11 @@ How the installs behave:
   Grok Build, which is the `cursor` token above. An older `T3APP_PROVIDERS`
   that still names `grok` logs a warning and installs nothing. An earlier
   install stays in `/data/.grok`, with its `grok` and `agent` links in
-  `/data/.local/bin`; delete them to get about 192 MiB back. Its `agent` is
-  not the Cursor Agent CLI that T3's Grok Build docs mean.
+  `/data/.local/bin` and the PATH line its installer added to
+  `/data/.bashrc`; delete them to get about 192 MiB back. Its `agent` is
+  not the Cursor Agent CLI that T3's Grok Build docs mean (needed only to
+  log in to an OAuth MCP server), and that CLI's installer uses the same
+  `/data/.local/bin/agent` path, so remove the old link first.
 - **Installing is not enabling.** Which providers T3 shows and uses is still
   **Settings → Providers**. T3 re-checks providers every 5 minutes and
   whenever Settings → Providers opens, so a CLI that finishes installing
