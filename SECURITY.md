@@ -113,7 +113,7 @@ version is not fixed by the image:
 |---|---|---|
 | Claude Code (`T3APP_PROVIDERS`) | Anthropic's release manifest, stable channel | size and SHA-256 from the manifest; the manifest's signature is not yet checked ([#13](https://github.com/tikoci/app-t3code/issues/13)) |
 | Codex, OpenCode, Pi (`T3APP_PROVIDERS`) | npm registry, latest | npm's registry integrity; not pinned, by design, so T3's **Update now** can manage them |
-| Grok, Muse (`T3APP_PROVIDERS`) | the vendor's `install.sh` over HTTPS | whatever the vendor's installer checks |
+| Muse (`T3APP_PROVIDERS`) | the vendor's `install.sh` over HTTPS | whatever the vendor's installer checks |
 | Agent skills (`T3APP_SKILLS`) | the selected GitHub repositories, newest commit unless the token pins `#ref`; fetched by the `skills` library, which is pinned in the image | none beyond HTTPS: a skill is instructions and files an agent may follow or run, so select only repositories you trust, and pin `#<commit>` to review before taking changes |
 | `dev` tool group | npm, from a committed lockfile | lockfile integrity hashes |
 | `capture`, `labs`, `vpn`, `routing` tool groups | Debian packages pinned at image build; `vpn` also uses ZeroTier's repository for `zerotier-one` | size and SHA-256 from apt's signed indexes; ZeroTier's repository key is checksum-pinned and scoped with `signed-by`, and only `zerotier-one` is allowed from that origin |

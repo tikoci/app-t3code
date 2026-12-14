@@ -6,9 +6,9 @@
 // Installs act only while a provider's CLI is missing from PATH and install
 // the way a user would (npm into /data/.local, the vendor's installer, or
 // bin/install-claude-code), so T3's own Update now keeps working and a CLI the
-// user installed always wins. Deselecting never deletes anything. Cursor and
-// Antigravity are T3's own (a bundled SDK, a runtime T3 downloads): their
-// tokens are accepted and install nothing.
+// user installed always wins. Deselecting never deletes anything. Cursor (Grok
+// Build) and Antigravity are T3's own (a bundled SDK, a runtime T3 downloads):
+// their tokens are accepted and install nothing.
 //
 // Never throw on operator input: an unknown token is a warning, and T3 must
 // always start. The image copies lib/ to /usr/local/lib/t3app/; lib/t3app.ts
@@ -55,6 +55,17 @@ const NOT_SELECTABLE = new Map(
 		.map((h) => [h.label.toLowerCase().replace(/\s+/g, "-"), h.label]),
 );
 
+/**
+ * Tokens for providers T3 retired. An older home's T3APP_PROVIDERS may still
+ * name one, so it gets its own warning instead of "unknown provider".
+ */
+export const RETIRED_PROVIDERS: ReadonlyMap<string, string> = new Map([
+	[
+		"grok",
+		'T3 Code 0.1.14 retired the Grok CLI provider; Grok Build is now T3\'s built-in "cursor" provider (no CLI), set up from Settings → Providers → Grok Build. An earlier Grok CLI install stays in /data/.grok and /data/.local/bin (grok, agent); delete it to get the space back',
+	],
+]);
+
 export interface ProviderSelection {
 	variable: string;
 	raw: string | null;
@@ -85,6 +96,11 @@ export function parseProviders(raw: string | undefined | null): ProviderSelectio
 		else if (!selection.unknown.includes(token)) selection.unknown.push(token);
 	}
 	for (const token of selection.unknown) {
+		const retired = RETIRED_PROVIDERS.get(token);
+		if (retired) {
+			selection.warnings.push(`${PROVIDERS_ENV}: "${token}" ignored: ${retired}`);
+			continue;
+		}
 		const label = NOT_SELECTABLE.get(token);
 		selection.warnings.push(
 			label

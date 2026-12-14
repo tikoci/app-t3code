@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import YAML from "js-yaml";
 import { HARNESSES } from "../lib/harnesses.ts";
-import { buildProviderStatus, DEFAULT_PROVIDERS, formatProviderStatus, type InstallEnv, installProviders, installSteps, parseProviders, PROVIDER_TOKENS, PROVIDERS, readProviderState, requiredBytes, USAGE } from "../lib/providers.ts";
+import { buildProviderStatus, DEFAULT_PROVIDERS, formatProviderStatus, type InstallEnv, installProviders, installSteps, parseProviders, PROVIDER_TOKENS, PROVIDERS, RETIRED_PROVIDERS, readProviderState, requiredBytes, USAGE } from "../lib/providers.ts";
 import { isSameProcess, kernelFlock, LOCK_EX, LOCK_NB, processStartTicks, stateDir } from "../lib/runtime.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -21,8 +21,8 @@ function provider(token: string) {
 }
 
 describe("T3APP_PROVIDERS selection", () => {
-	test("tokens are the eight providers in T3's main Add provider list", () => {
-		expect([...PROVIDER_TOKENS].sort()).toEqual(["antigravity", "claude", "codex", "cursor", "grok", "muse", "opencode", "pi"]);
+	test("tokens are the seven providers in T3's main Add provider list", () => {
+		expect([...PROVIDER_TOKENS].sort()).toEqual(["antigravity", "claude", "codex", "cursor", "muse", "opencode", "pi"]);
 	});
 
 	test("accepts space, + and comma separators, case-insensitively, in catalog order", () => {
@@ -51,6 +51,16 @@ describe("T3APP_PROVIDERS selection", () => {
 		expect(selection.warnings[0]).toContain("Kiro is not installed by this image");
 		expect(selection.warnings[0]).toContain("open an issue");
 		expect(selection.warnings[2]).toContain('unknown provider "bogus"');
+	});
+
+	test("a retired provider token is named as retired and installs nothing", () => {
+		const selection = parseProviders("claude grok");
+		expect(selection.selected).toEqual(["claude"]);
+		expect(selection.unknown).toEqual(["grok"]);
+		expect(selection.warnings).toHaveLength(1);
+		expect(selection.warnings[0]).toStartWith('T3APP_PROVIDERS: "grok" ignored: T3 Code 0.1.14 retired the Grok CLI provider');
+		expect(selection.warnings[0]).toContain('"cursor"');
+		for (const token of RETIRED_PROVIDERS.keys()) expect(PROVIDER_TOKENS).not.toContain(token);
 	});
 
 	test("the image ENV, both YAML files and the README ship the same default", () => {
@@ -173,9 +183,9 @@ describe("installer", () => {
 			ran.push(argv);
 			return argv[0] === "curl" ? 22 : 0;
 		};
-		expect(await installProviders(["grok"], { ...env, backoffMs: [] })).toBe(1);
+		expect(await installProviders(["muse"], { ...env, backoffMs: [] })).toBe(1);
 		expect(ran.map((argv) => argv[0])).toEqual(["curl"]);
-		expect(readProviderState(dir).providers.grok?.error).toBe("curl exited 22");
+		expect(readProviderState(dir).providers.muse?.error).toBe("curl exited 22");
 	});
 
 	test("a terminal install while another installer holds the lock exits 1 and runs nothing", async () => {
@@ -285,7 +295,6 @@ describe("installer", () => {
 			codex: "pending",
 			claude: "ready",
 			cursor: "t3-managed",
-			grok: "not-selected",
 			opencode: "not-selected",
 			antigravity: "not-selected",
 			pi: "not-selected",
