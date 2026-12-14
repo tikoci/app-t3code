@@ -66,7 +66,8 @@ export function initHostCdb(env: NodeJS.ProcessEnv = process.env, centrs: readon
 				const target = existing.isSymbolicLink() ? statSync(cdb, { throwIfNoEntry: false }) : existing;
 				if (!target) throw new Error("winbox.cdb symlink points to a missing file");
 				if (!target.isFile()) throw new Error("winbox.cdb must point to a regular file");
-				// Explicitly naming the file keeps centrs list from creating an open CDB if it disappears.
+				// Naming the file makes a CDB that disappears after the check an error
+				// (cdb/not-found), not an empty default list.
 				run(["devices", "list", "--cdb-file", cdb]);
 				return true;
 			}

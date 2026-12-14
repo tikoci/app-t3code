@@ -14,6 +14,35 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- T3 Code 0.1.16 (#68). The image now ships upstream
+  [v0.1.16](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16)
+  (0.1.12 through 0.1.15 are included); `:0.1`, `:0` and `:latest` move to
+  it, and builds are now named `0.1.16-app.<N>`. `serve`, its environment
+  names, the `/data/.t3` layout and the release archive are unchanged.
+  - **The `grok` provider token is retired.** T3 0.1.14 replaced its Grok
+    CLI provider with Grok Build, which runs through the Cursor SDK inside
+    T3: that is the `cursor` token, which installs nothing (sign in from
+    **Settings → Providers → Grok Build**). A `T3APP_PROVIDERS` that still
+    names `grok` logs a warning saying so and installs nothing. An earlier
+    Grok CLI install stays in `/data/.grok`, linked as `grok` and `agent`
+    from `/data/.local/bin`; delete them to get about 192 MiB back.
+  - New upstream data in the home: T3's Labs **Workflows** keep their
+    definition files in `/data/.t3/workflows`, inside the volume.
+- Agent tools: `@tikoci/quickchr` 0.10.0 and `@tikoci/centrs`
+  0.2.0-next.33 (both still follow npm `next`). centrs now uses the same
+  quickchr instead of its own older copy, so `centrs --quickchr` reaches
+  machines started with `quickchr start --secure-login` (centrs#687). A
+  centrs read no longer creates an empty address book, and the
+  directories centrs creates are `0700` even under `/container/shell`'s
+  umask (centrs#689, centrs#690).
+- gh 2.107.0, uv 0.13.15 and the `skills` library 1.10.1 (`T3APP_SKILLS`
+  installs into the same folders, and an existing skills lock upgrades in
+  place).
+
+## 0.1.11-app.245 — 2026-11-27
+
+`sha-ecaa6a8`.
+
 - Fresh RouterOS `/app` installs seed the host address in an encrypted
   Centrs address book using a mounted CDB key. Startup preserves existing
   address books. Router credentials can be imported into the host record

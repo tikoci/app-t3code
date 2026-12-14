@@ -31,7 +31,7 @@ services:
       # app change this with /app/set environment= (README), never yaml=.
       T3APP_TOOL_GROUPS: "capture labs vpn routing dev"
       # Provider CLIs to install into /data in the background: claude codex
-      # cursor grok opencode antigravity pi muse, or "none". Same rules.
+      # cursor opencode antigravity pi muse, or "none". Same rules.
       T3APP_PROVIDERS: "claude codex"
       # Agent skills to import into /data at each start (GitHub owner/repo,
       # owner/repo@skill, owner/repo#ref, space-separated), or "none".

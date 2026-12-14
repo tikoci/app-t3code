@@ -37,15 +37,15 @@ import { CORE_CHECKS } from "../lib/tool-catalog.ts";
 const ROOT = join(import.meta.dir, "..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 
-// The shape of upstream's apps/server/src/provider/builtInDrivers.ts at v0.1.7.
-const DRIVERS_V017 = `import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
+// The shape of upstream's apps/server/src/provider/builtInDrivers.ts at v0.1.7,
+// with the driver list as of v0.1.14 (GrokDriver retired).
+const DRIVERS_FIXTURE = `import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 export type BuiltInDriversEnv = CodexDriverEnv | ClaudeDriverEnv;
 
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
   CodexDriver,
   ClaudeDriver,
   CursorDriver,
-  GrokDriver,
   FxDriver,
   OpenCodeDriver,
   AntigravityDriver,
@@ -99,7 +99,7 @@ describe("README share link", () => {
 
 describe("harness catalog", () => {
 	test("parses BUILT_IN_DRIVERS only, in order", () => {
-		expect(parseBuiltInDrivers(DRIVERS_V017)).toEqual(Object.keys(HARNESSES));
+		expect(parseBuiltInDrivers(DRIVERS_FIXTURE)).toEqual(Object.keys(HARNESSES));
 	});
 
 	test("fails loudly when upstream changes the shape", () => {
@@ -110,17 +110,17 @@ describe("harness catalog", () => {
 
 	// Shapes that once parsed to the old list while upstream's real catalog changed (Codex review of #33).
 	test("rejects anything that changes the array after its literal", () => {
-		const live = DRIVERS_V017.replace("  AcpRegistryDriver,\n];", "  AcpRegistryDriver,\n].concat(NewDriver);");
+		const live = DRIVERS_FIXTURE.replace("  AcpRegistryDriver,\n];", "  AcpRegistryDriver,\n].concat(NewDriver);");
 		expect(live).toContain(".concat(NewDriver)");
 		expect(() => parseBuiltInDrivers(live)).toThrow(/plain array literal/);
-		const filtered = DRIVERS_V017.replace("  AcpRegistryDriver,\n];", "  AcpRegistryDriver,\n].filter(enabled);");
+		const filtered = DRIVERS_FIXTURE.replace("  AcpRegistryDriver,\n];", "  AcpRegistryDriver,\n].filter(enabled);");
 		expect(() => parseBuiltInDrivers(filtered)).toThrow(/plain array literal/);
-		expect(() => parseBuiltInDrivers(`${DRIVERS_V017}\nBUILT_IN_DRIVERS.push(NewDriver);\n`)).toThrow(/occurs 2 times/);
+		expect(() => parseBuiltInDrivers(`${DRIVERS_FIXTURE}\nBUILT_IN_DRIVERS.push(NewDriver);\n`)).toThrow(/occurs 2 times/);
 	});
 
 	test("ignores a commented-out declaration and reads the live one", () => {
 		const old = "// export const BUILT_IN_DRIVERS = [CodexDriver, ClaudeDriver];\n/* export const BUILT_IN_DRIVERS = [OldDriver]; */\n";
-		expect(parseBuiltInDrivers(old + DRIVERS_V017)).toEqual(Object.keys(HARNESSES));
+		expect(parseBuiltInDrivers(old + DRIVERS_FIXTURE)).toEqual(Object.keys(HARNESSES));
 		const live = "export const BUILT_IN_DRIVERS: X = [\n  CodexDriver, // the default\n  NewDriver,\n];\n";
 		expect(parseBuiltInDrivers(old + live)).toEqual(["CodexDriver", "NewDriver"]);
 	});
@@ -128,7 +128,7 @@ describe("harness catalog", () => {
 	// A regex comment strip read `/*` inside a line comment as a block comment and
 	// lost NewDriver, which JavaScript keeps (Codex re-check of #33).
 	test("comment markers inside comments or strings can't hide a live driver", () => {
-		const tricky = DRIVERS_V017.replace("  AcpRegistryDriver,\n];", "  AcpRegistryDriver,\n  // To disable a driver, surround it with /*\n  NewDriver,\n  // */\n];");
+		const tricky = DRIVERS_FIXTURE.replace("  AcpRegistryDriver,\n];", "  AcpRegistryDriver,\n  // To disable a driver, surround it with /*\n  NewDriver,\n  // */\n];");
 		expect(parseBuiltInDrivers(tricky)).toEqual([...Object.keys(HARNESSES), "NewDriver"]);
 		expect(diffCatalog(parseBuiltInDrivers(tricky))).toEqual({ added: ["NewDriver"], removed: [] });
 		const inString = "const note = '/* not a comment';\nexport const BUILT_IN_DRIVERS = [CodexDriver, NewDriver];\nconst end = '*/';\n";
@@ -138,9 +138,9 @@ describe("harness catalog", () => {
 
 	// Codex re-check of #33 at 007885b: both passed with the old 11 names.
 	test("a declaration inside a string can't stand in for the live one", () => {
-		const decoy = `const old = ${JSON.stringify(DRIVERS_V017)};\nexport const DRIVERS = [CodexDriver, NewDriver];\n`;
+		const decoy = `const old = ${JSON.stringify(DRIVERS_FIXTURE)};\nexport const DRIVERS = [CodexDriver, NewDriver];\n`;
 		expect(() => parseBuiltInDrivers(decoy)).toThrow(/no BUILT_IN_DRIVERS/);
-		const template = `const old = \`${DRIVERS_V017.replaceAll("`", "")}\`;\nexport const BUILT_IN_DRIVERS = [CodexDriver, NewDriver];\n`;
+		const template = `const old = \`${DRIVERS_FIXTURE.replaceAll("`", "")}\`;\nexport const BUILT_IN_DRIVERS = [CodexDriver, NewDriver];\n`;
 		expect(parseBuiltInDrivers(template)).toEqual(["CodexDriver", "NewDriver"]);
 	});
 
@@ -238,7 +238,7 @@ describe("newest stable (mocked GitHub)", () => {
 				const tag = url.pathname.startsWith(`${api}/releases/tags/`) ? url.pathname.slice(`${api}/releases/tags/`.length) : undefined;
 				if (tag) return releases[tag] ? Response.json(release(tag, releases[tag])) : new Response("", { status: 404 });
 			}
-			if (url.hostname === "raw.githubusercontent.com" && url.pathname.endsWith(`/${DRIVERS_PATH}`)) return new Response(DRIVERS_V017);
+			if (url.hostname === "raw.githubusercontent.com" && url.pathname.endsWith(`/${DRIVERS_PATH}`)) return new Response(DRIVERS_FIXTURE);
 			throw new Error(`unexpected ${url}`);
 		}) as typeof fetch;
 	}
