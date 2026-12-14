@@ -1,0 +1,64 @@
+# RouterOS 7.25.3 x86 CHR (up016), 2026-12-14: cgroup-write.sh via /container/shell
+# (output goes to a file first, then cat: a direct reply drops some line breaks)
+
+## app-node (app-t3code)
+uid=1000 ctrl=cpuset cpu io memory pids sub=cpuset cpu io memory pids self=0::/init
+mkdir: cannot create directory 'probe-3527': Permission denied
+mkdir probe-3527 failed: no child writes
+/tmp/cgv3.sh: 33: cannot create memory.max: Permission denied
+own memory.max rewrite failed (value stays max)
+
+## app-root (app-t3code user=root)
+uid=0 ctrl=cpuset cpu io memory pids sub=cpuset cpu io memory pids self=0::/init
+mkdir probe-3536 ok
+child subtree before: []
+child subtree after: [memory pids]
+leaf memory.max=67108864
+leaf pids.max=10
+moved: 0::/probe-3536/leaf
+/tmp/cgv3.sh: 33: echo: echo: I/O error
+own memory.max rewrite failed (value stays max)
+cleanup: removed probe-3536
+
+## alpine-root (lab-alpine user=root)
+uid=0 ctrl=cpuset cpu io memory pids sub=cpuset cpu io memory pids self=0::/init
+mkdir probe-2815 ok
+child subtree before: []
+child subtree after: [memory pids]
+leaf memory.max=67108864
+leaf pids.max=10
+moved: 0::/probe-2815/leaf
+sh: write error: Operation not permitted
+own memory.max rewrite failed (value stays max)
+cleanup: removed probe-2815
+
+## alpine-nobody (lab-alpine user=nobody)
+uid=65534 ctrl=cpuset cpu io memory pids sub=cpuset cpu io memory pids self=0::/init
+mkdir: can't create directory 'probe-2832': Permission denied
+mkdir probe-2832 failed: no child writes
+/tmp/cgv3.sh: line 33: can't create memory.max: Permission denied
+own memory.max rewrite failed (value stays max)
+
+## alpine-priv-root (lab-alpine-priv user=root)
+uid=0 ctrl=cpuset cpu io memory pids sub=cpuset cpu io memory pids self=0::/init
+mkdir probe-2885 ok
+child subtree before: []
+child subtree after: [memory pids]
+leaf memory.max=67108864
+leaf pids.max=10
+moved: 0::/probe-2885/leaf
+sh: write error: Operation not permitted
+own memory.max rewrite failed (value stays max)
+cleanup: removed probe-2885
+
+## alpine-priv-nobody (lab-alpine-priv user=nobody)
+uid=65534 ctrl=cpuset cpu io memory pids sub=cpuset cpu io memory pids self=0::/init
+mkdir: can't create directory 'probe-2902': Permission denied
+mkdir probe-2902 failed: no child writes
+/tmp/cgv3.sh: line 33: can't create memory.max: Permission denied
+own memory.max rewrite failed (value stays max)
+
+## after all runs: leftover probe-* cgroups in each container
+app-t3code: []
+lab-alpine: []
+lab-alpine-priv: []
