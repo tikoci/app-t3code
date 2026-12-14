@@ -25,6 +25,9 @@ separate RouterOS behavior from image behavior. It records:
   (including a rootless user+network namespace), `/dev/kvm` and QEMU with
   KVM, and a listener on port 80
 
+[`cgroup-write.sh`](cgroup-write.sh) goes one step further than `test -w`:
+it makes real cgroup writes and puts everything back afterwards.
+
 The lab host is the CHR `up016`: RouterOS **7.25.3** x86_64 under KVM on
 orca, with nested virtualization (`-cpu host`), p1 license, running app-t3code
 `0.1.16-app.253`. The probe runs through `/container/shell` (no `user=` means
@@ -58,8 +61,8 @@ comparison. Raw output is in [`results/`](results/).
 Everywhere on RouterOS: `CapBnd 3fffffffff`, `Seccomp 2`, kernel `5.6.3-64`,
 `ip_unprivileged_port_start` 1024 (Docker: 0), `/dev/net/tun` present with
 mode 666 (Docker: absent). cgroup v2 is mounted read-write (`nsdelegate`,
-controllers `cpuset cpu io memory pids`). Non-root users can't write it;
-root passes `test -w`, but no actual cgroup write has been tried.
+controllers `cpuset cpu io memory pids`), with the container's processes in
+its `/init` child (finding 7).
 
 ### Findings
 
@@ -95,11 +98,38 @@ root passes `test -w`, but no actual cgroup write has been tried.
    group starts with `-accel kvm` as root. `node` gets "Permission denied".
    This depends on the host exposing virtualization to the CHR; real RouterOS
    hardware is the arm64/hardware track.
-6. **`devices=` is hardware passthrough, not device nodes.** `/container add
-   devices=` takes PCI or SCSI addresses (`0000:00:0d.0` is the virtio NIC,
-   `1:0:0:0` a disk), not Docker-style `--device /dev/...`. It can't grant
-   `/dev/ppp` or `/dev/net/tun`. `/dev/net/tun` is already present (mode
-   666) in every mode, and `/dev/ppp` is absent in every mode.
+6. **`devices=` is hardware passthrough, not device nodes, and on this CHR
+   nothing could be passed.** `/container` and `/app` `devices=` list the
+   router's PCI and SCSI hardware (`0000:00:0d.0` is the virtio NIC,
+   `1:0:0:0` the DVD drive, which "provides `/dev/sr0`"), not Docker-style
+   `--device /dev/...`, so it can't grant `/dev/ppp` or `/dev/net/tun`.
+   `/dev/net/tun` is already present (mode 666) in every mode, and
+   `/dev/ppp` is absent in every mode. On 7.25.3 the value parser splits at
+   `:`. Every PCI address, quoted or not, over the CLI or REST, is refused
+   as "ambiguous value of device". `1:0:0:0` is accepted but stored as
+   `1:0:0:0:0:0:0`, and the container then fails every start with `could
+   not acquire devices: could not find dev sr0 (6)`. Setting `devices=` on
+   a running container kills and restarts it. Real hardware (a USB or PCI
+   device the router doesn't own) is the next place to try it.
+   [Evidence](results/7.25.3-x86-chr-devices.txt).
+7. **Root can manage cgroups below the container, not the container's
+   own.** The container's cgroup root holds its processes in `/init`. As root
+   ([`cgroup-write.sh`](cgroup-write.sh)), a child cgroup can be made, the
+   `memory` and `pids` controllers enabled, `memory.max`/`pids.max` set, and
+   a process moved in. Writing the container's own `memory.max` fails
+   (`Operation not permitted`), which is the `nsdelegate` boundary: RouterOS's
+   `memory-max` and `cpu-list` stay the operator's. Non-root users can't
+   write anything there. So root could fence a lab VM or a runaway agent
+   inside the app's budget, without changing the budget.
+   [Output](results/7.25.3-x86-chr-cgroup-write.txt).
+8. **`/app/set devices=` keeps the app's volumes.** Unlike `yaml=`, it
+   behaves like `environment=`. With an offline backup taken, a 4 KiB
+   random sentinel planted in `/data` and a `home-manifest.ts` run, the app
+   got `devices=1:0:0:0` while disabled. RouterOS copies the value to the
+   container only when the app is enabled. The container then fails to start
+   as in 6, and RouterOS retries about every 10 s. After `devices=""` and a
+   start, the sentinel's hash matched and the manifest comparison showed
+   only start noise (one more pairing link, 6 MB more used on the disk).
 
 ### What this means for app-t3code's tools (first pass)
 
@@ -118,9 +148,13 @@ root passes `test -w`, but no actual cgroup write has been tried.
 
 ## Still to do (#7 plan)
 
-- **Phase 1:** whether `/app/set devices=` keeps the app's volumes; the app
-  image as `node` in a privileged container (expected: the same as Alpine
-  `nobody`); and an actual cgroup write as root.
+- **Phase 1 is done.** Dropped: the app image as `node` in a privileged
+  container. `/app` has no `privileged` property, so it would be a separate
+  `/container` with a second 3 GB extraction. Findings 1 and 7 already show
+  that a non-root uid gets no capabilities and no cgroup writes in either
+  mode, whatever the image.
+- **`devices=` on real hardware** (finding 6), whenever a router with a
+  spare USB or PCI device is in the lab.
 - **Phase 2: health checks.** 7.25.3's `/container` has `healthcheck-cmd`,
   `-interval`, `-timeout`, `-retries`, `-start-period`, `-start-interval`,
   `stop-on-unhealthy` and `restart-policy`. Check how `/app` YAML exposes

@@ -1,0 +1,51 @@
+# RouterOS 7.25.3 x86 CHR (up016), 2026-12-14: the devices= property
+# Commands through centrs (execute, or api over REST); outputs as RouterOS gave them.
+
+## What it accepts: /console/inspect request=syntax path=container,set,devices
+Device
+  0000:00:0d.0 (currently plugged Virtio network device)
+  0000:00:01.0 (currently plugged 82371SB PIIX3 ISA [Natoma/Triton II])
+  0000:00:04.0 (currently plugged Virtio block device, provides /dev/disk/0000:00:04.0-Virtio-block-device->/dev/vda2, ...->/dev/vda1, ...->/dev/vda)
+  0000:00:00.0 (currently plugged 440FX - 82441FX PMC [Natoma])
+  0000:00:01.3 (currently plugged 82371AB/EB/MB PIIX4 ACPI)
+  0000:00:03.0 (currently plugged Virtio console)
+  0000:00:01.1 (currently plugged 82371SB PIIX3 IDE [Natoma/Triton II])
+  0000:00:02.0 (currently plugged devid:0x1111)
+  0000:00:05.0 -> pcie1 (currently plugged virtio, provides /dev/disk/0000:00:05.0-virtio-vdb->/dev/vdb)
+  1:0:0:0 (currently plugged QEMU DVD-ROM    , provides /dev/disk/1:0:0:0-QEMU-DVD-ROM----->/dev/sr0)
+The value type is container-dev-name (from a rejected devices=pcie1).
+Completion after "devices=0" offers ":" as a syntax separator.
+
+## Setting a PCI address (unused VGA, owner empty)
+/container/set [find where name=lab-alpine] devices=0000:00:02.0
+  -> ambiguous value of device, more than one possible value matches input
+The same for devices="0000:00:02.0" (CLI quotes, and literal quotes over REST),
+devices=0000:00:02.0, devices=0:0:2.0, devices=00:02.0 and devices=[:toarray "0000:00:02.0"].
+
+## Setting the SCSI address (unused DVD drive)
+/container/set [find where name=lab-alpine] devices=1:0:0:0     (container running)
+  -> accepted; stored and printed as devices=1:0:0:0:0:0:0 (:typeof array, one str item)
+log:
+  lab-alpine: *** signal 15 (Terminated) not caught, kill immediately
+  lab-alpine: exited with signal 9 (Killed)
+  lab-alpine: *** restart
+  lab-alpine: *** start
+  lab-alpine: could not acquire devices: could not find dev sr0 (6)
+/container/start then fails the same way; devices="" clears it and the container starts.
+
+## The app: /app/set devices= (offline backup taken first)
+/app/set [find where name="t3code"] disabled=yes; wait for stopped; quickchr shutdown; reflink copy of boot.qcow2, disk1.qcow2, machine.json; start
+/data/devices-sentinel.bin planted (4 KiB random, sha256 noted); home-manifest.ts run (pre)
+/app/set [find where name="t3code"] devices=1:0:0:0       (app disabled)
+  /app:       devices=1:0:0:0:0:0:0
+  /container: devices=          (not copied while disabled)
+/app/set [find where name="t3code"] disabled=no
+  /container: devices=1:0:0:0:0:0:0 stopped=yes
+  log: app-t3code: could not acquire devices: could not find dev sr0 (6)   (start retried about every 10 s)
+  /file: pcie1/apps/t3code/t3code-data/devices-sentinel.bin still present
+/app/set [find where name="t3code"] devices=""   (then /container/start while not running)
+  log: app-t3code: *** started /usr/local/bin/t3code-init /docker-entrypoint.sh t3 serve
+sha256sum -c /data/devices-sentinel.sha  -> /data/devices-sentinel.bin: OK
+home-manifest.ts --compare pre post:
+  ~ db.counts.auth_pairing_links: 3 -> 4      (each start mints one pairing link)
+  ~ df: 5321M used -> 5327M used
