@@ -48,7 +48,8 @@ grep -q '1 hosts scanned' <<<"$ike_output"
 # all three payload wrappers without a daemon, network or privileges.
 test "$(zerotier-one -v)" = "$(zerotier-cli -v)"
 zerotier-idtool generate identity.secret identity.public
-grep -q 'is a valid identity' <<<"$(zerotier-idtool validate identity.secret)"
+out=$(zerotier-idtool validate identity.secret)
+grep -q 'is a valid identity' <<<"$out"
 zerotier-idtool getpublic identity.secret >derived.public
 cmp identity.public derived.public
 if zerotier-cli -D/tmp/vpn-check info >out.txt 2>&1; then echo "zerotier-cli found a daemon" >&2; exit 1; fi

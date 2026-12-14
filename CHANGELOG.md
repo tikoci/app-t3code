@@ -35,7 +35,7 @@ gives them their `-app.<N>` heading.
   centrs read no longer creates an empty address book, and the
   directories centrs creates are `0700` even under `/container/shell`'s
   umask (centrs#689, centrs#690).
-- gh 2.107.0, uv 0.13.15 and the `skills` library 1.10.1 (`T3APP_SKILLS`
+- gh 2.107.0, uv 0.13.15 and the `skills` library 1.11.0 (`T3APP_SKILLS`
   installs into the same folders, and an existing skills lock upgrades in
   place).
 

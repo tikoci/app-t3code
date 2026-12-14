@@ -15,15 +15,21 @@ test ! -e /usr/bin/tshark
 test -z "${LD_LIBRARY_PATH:-}"
 
 test "$(tshark -r "$fixture" -T fields -e tzsp.encap -e dns.qry.name)" = "$(printf '1\trouteros.example')"
-grep -q 'Global configuration:.*/groups/capture/.*/root/usr/share/wireshark' <<<"$(tshark -G folders)"
-grep -q 'Global Plugins:.*/groups/capture/.*/wireshark/plugins/' <<<"$(tshark -G folders)"
+# Capture each command's output first: a standalone assignment fails under
+# set -e when the command does, which a here-string's substitution would hide.
+folders=$(tshark -G folders)
+grep -q 'Global configuration:.*/groups/capture/.*/root/usr/share/wireshark' <<<"$folders"
+grep -q 'Global Plugins:.*/groups/capture/.*/wireshark/plugins/' <<<"$folders"
 test "$(tshark -G plugins | wc -l)" -gt 10
-grep -q '192.0.2.1.43000 > 192.0.2.2.37008: UDP' <<<"$(tcpdump -nr "$fixture" 2>/dev/null)"
+out=$(tcpdump -nr "$fixture" 2>/dev/null)
+grep -q '192.0.2.1.43000 > 192.0.2.2.37008: UDP' <<<"$out"
 editcap -F pcap "$fixture" /tmp/capture-fixture.pcap
 mergecap -w /tmp/capture-merged.pcapng "$fixture" /tmp/capture-fixture.pcap
-grep -Eq 'Number of packets: +2' <<<"$(capinfos -c /tmp/capture-merged.pcapng)"
+out=$(capinfos -c /tmp/capture-merged.pcapng)
+grep -Eq 'Number of packets: +2' <<<"$out"
 tshark -r "$fixture" -x | text2pcap -q - /tmp/capture-text.pcap
-grep -qx routeros.example <<<"$(tshark -r /tmp/capture-text.pcap -T fields -e dns.qry.name)"
+out=$(tshark -r /tmp/capture-text.pcap -T fields -e dns.qry.name)
+grep -qx routeros.example <<<"$out"
 
 # Listing interfaces needs no privilege; capturing does, and must be refused
 # with a permission error. Success, a timeout, or any other failure fails the
@@ -42,7 +48,8 @@ refused() {
 # CAPTURE_TOOLS_QEMU_USER=1 skips both: QEMU user-mode emulation (arm64 on an
 # amd64 host) does not implement the ethtool ioctls they hit first.
 if [ -z "${CAPTURE_TOOLS_QEMU_USER:-}" ]; then
-	grep -q 'lo' <<<"$(dumpcap -D)"
+	out=$(dumpcap -D)
+	grep -q 'lo' <<<"$out"
 	refused dumpcap dumpcap -i lo -c 1 -a duration:2 -w /tmp/capture-live.pcapng
 	refused tcpdump tcpdump -i lo -c 1
 fi
@@ -56,5 +63,6 @@ printf '\x00\x05\x00\x01\x00\x00\x10\x00\x65\x00\x00\x00\x00\x00\x00\x00\x00\x00
 sleep 1
 kill -TERM "$nf"
 wait "$nf" || true
-grep -Eq '192\.0\.2\.1 +192\.0\.2\.2 +53 +5 +500' <<<"$(nfdump -R /tmp/capture-nf -q -o 'fmt:%sa %da %dp %pkt %byt')"
+out=$(nfdump -R /tmp/capture-nf -q -o 'fmt:%sa %da %dp %pkt %byt')
+grep -Eq '192\.0\.2\.1 +192\.0\.2\.2 +53 +5 +500' <<<"$out"
 echo "capture ok: $(tshark --version | head -1); $(tcpdump --version 2>&1 | head -1); $(nfdump -V)"
