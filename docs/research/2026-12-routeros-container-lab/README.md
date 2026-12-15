@@ -9,7 +9,8 @@ RouterOS. This folder holds the evidence. General findings go to the
 [routeros-skills](https://github.com/tikoci/routeros-skills) `routeros-container`
 skill. App-specific ones go to README's *Privileges by tool* table.
 
-This is a research topic folder: it grows over several sessions.
+This is a research topic folder: it grows over several sessions. Phase 1
+(capabilities) and phase 2 (health checks) are below.
 
 ## Method
 
@@ -191,8 +192,177 @@ actually works with a RouterOS peer is phase 3.
 - Rootless namespaces are a possible no-privilege lab path for `routing`
   (BIRD) and similar tools inside the container, still to be tried.
 
+## Phase 2: health checks (7.25.3 x86 CHR)
+
+Measured on `up016` on 2026-12-14. The checks ran on three containers:
+
+- `lab-alpine` (a plain `/container`)
+- `lab-hcimg`, a plain `/container` from an Alpine image with its own
+  `HEALTHCHECK`, loaded from a `docker save` tar
+- `hclab`, a throwaway `/app` with an Alpine service, added four times with
+  different `healthcheck:` and `restart:` YAML
+
+Then one check went on the app's own container. The check script is
+[`healthcheck-probe.sh`](healthcheck-probe.sh): it logs who ran it, when and
+from where, and exits with a code set from `/container/shell`. Commands and
+outputs are in
+[`results/7.25.3-x86-chr-healthcheck.txt`](results/7.25.3-x86-chr-healthcheck.txt),
+the container log in
+[`results/7.25.3-x86-chr-healthcheck-log.txt`](results/7.25.3-x86-chr-healthcheck-log.txt).
+Everything was removed afterwards. The app is back on its YAML, with no check.
+
+### Findings
+
+1. **RouterOS runs Docker-style health checks, with its own timing.**
+   `/container` has `healthcheck-cmd`, `-interval`, `-timeout`, `-retries`,
+   `-start-period` and `-start-interval`, and `default-healthcheck-*` fields
+   copied from the image config. The defaults are Docker's: 30 s, 30 s, 3, 0
+   and 5 s. The timing measured:
+   - checks run every `start-interval` for the whole start period, even
+     after the first one passed (healthy at 2 s, checks every 2 s until
+     20 s), then every `interval`. Docker switches to `interval` as soon as
+     a check passes; RouterOS didn't.
+   - failures inside the start period are ignored ("within start period,
+     ignore"). Only runs whose checks failed from the start were measured;
+     whether an early pass ends that grace, as in Docker, is untested.
+   - `retries` failures in a row make the container unhealthy, and one
+     passing check makes it healthy again
+   - after a timeout, the next check starts `interval` after the timeout
+
+   Every health-check change recorded here restarted the container. Each
+   of them changed the command; a change to a timing field alone wasn't
+   isolated.
+2. **A health check replaces the `running` flag.** A container with a
+   check goes `starting-with-healthcheck` → `healthy` or `unhealthy`, and
+   `running` is never set. `/container/print where running` doesn't count it,
+   and a REST poll for `.running == "true"` never matches. The terse flag is
+   `H` instead of `R`. `/app` shows nothing of it: the app's `running` stays
+   `true` and its `status` empty, whether healthy or not.
+3. **The check runs like `/container/shell`.** It is started from outside
+   the container (PPID 0), not as a child of PID 1, so `t3code-init` never
+   sees it. It runs as the container's user (`user:` in the YAML; `node`,
+   uid 1000, in the app). On a container with `env=` and `workdir=` set, a
+   check saw the env (`HCVAR`, `HOME`, the image's `PATH`), the working
+   directory and umask `0000` (evidence 7b). Its form decides how it runs:
+   - A plain string runs through a shell: `/bin/sh` for Alpine, whose
+     `default-shell` is `/bin/sh -c`. Whether RouterOS uses an image's own
+     `SHELL` (the app's is `/bin/bash -o pipefail -c`) is untested. Commas
+     in a plain string are safe.
+   - `CMD,<arg>,<arg>…` runs without a shell, with the arguments split at
+     each comma.
+   - `CMD-SHELL,<command>` runs `<command>` through the shell, but it is
+     also split at commas: `CMD-SHELL,printf '<%s>' a,b x` printed `<a>` and
+     passed.
+   - `NONE`, or a set empty value, turns the check off, including the
+     image's. Unsetting `healthcheck-cmd` brings the image's check back.
+4. **A check that times out keeps running.** RouterOS marks the try as
+   `timeout` and starts the next one on schedule, but it doesn't kill the
+   process. With a 40 s check and a 5 s timeout, three were running at
+   once. A check has to bound itself (`curl -m`, `timeout`), or hung checks
+   pile up in the container.
+5. **What RouterOS reports.** `healthcheck-status` holds the last result
+   (`good`, `failed with exit code N, tries 2/2`, `timeout, tries 1/2`) and
+   the check's stdout and stderr, cut to about 1 KB (1034 of 2760 characters,
+   no marker). The log gets only the transitions, at `container,info`:
+   `*** healthy`, `*** unhealty` (RouterOS's spelling) and
+   `*** stop on unhealty`. The check's output never reaches the log, even
+   with `logging=yes`.
+6. **Acting on it.** `stop-on-unhealthy=yes` stops the container when it
+   turns unhealthy. With `restart-policy=no`, it stays stopped. With
+   `on-failure`, RouterOS restarts it (`*** auto restart #1 in 0s`) until
+   `restart-max-count`, then logs `*** max restart count 3 reached` and stays
+   stopped. `restart-policy` offers `always`, `no` and `on-failure`.
+7. **`/app` YAML sets the check, and nothing else about health.**
+   - `healthcheck:` maps `test`, `interval`, `timeout`, `retries`,
+     `start_period`, `start_interval` and `disable` onto the container. A
+     list `test` is stored comma-joined (`CMD-SHELL,<command>`), so the comma
+     split in finding 3 applies. A string `test` is stored as-is. Unset keys
+     are written as Docker's defaults. `disable: true` stores an empty
+     command (off), and `["NONE"]` stores `NONE`.
+   - `restart:` doesn't reach the container. With `always`, `on-failure`,
+     `unless-stopped`, `"no"` or no key at all, `restart-policy` stays `no`
+     (the shipped `app/t3code.tikapp.yaml` has `unless-stopped`). `/app`
+     restarts the service itself instead, whatever `restart:` says: an
+     enabled app's container was started again about 10 s after it exited
+     with status 1, after a clean exit 0, and after a manual
+     `/container/stop`. These were plain `*** start` lines with
+     `restart-count` 0, not the policy's `*** auto restart #n`
+     ([log](results/7.25.3-x86-chr-app-restart-log.txt)). Only
+     `disabled=yes` keeps an app stopped. There is no YAML key for
+     `stop-on-unhealthy`, and `/app set` has no health or restart argument.
+     `container_name:` is ignored too: with `container_name: zzname` in app
+     `cnlab`, the container was `app-cnlab`.
+   - Setting a check with `/container/set` on an app's container works until
+     the next `/app` enable, which rebuilds the container from the app's YAML.
+     A check set on `app-t3code` ran, as uid 1000, and was gone after
+     `disabled=yes`, `disabled=no`.
+
+   The [restraml schema](https://tikoci.dev/restraml/routeros-app-yaml-schema.latest.json)
+   allows only `test`, `interval`, `timeout`, `retries` and `start_period`,
+   with `additionalProperties: false`, so it rejects `start_interval` and
+   `disable`, which RouterOS accepts and maps.
+8. **The image's own `HEALTHCHECK` runs.** RouterOS copies it into
+   `default-healthcheck-*` (`CMD,/bin/sh,-c,…`, 7 s, 4, 2 s, 9 s, 3 s, as
+   built) and runs it when `healthcheck-cmd` is unset. That was a plain
+   `/container` from a tar. A `/app` with an image from a registry is the
+   case still to see. The `/app` without a `healthcheck:` key leaves
+   `healthcheck-cmd` unset on its container, as `app-t3code` shows, so an
+   image check should apply there too. `docker save` from Docker 29 needs
+   `--platform linux/amd64`; the multi-platform archive failed with
+   `no config found in manifest`.
+
+### What this means for app-t3code (to decide)
+
+Health is informational on an `/app`: RouterOS can show and log it, but
+`/app` can't be told to act on it (finding 7). `/app` already restarts a
+container that exits, so a check would add visibility, not recovery. The expected lasting way to
+give the app a check without a YAML change (which wipes the volume) is a
+`HEALTHCHECK` in the image, delivered by `/app/update`. That route is
+inferred (finding 8): before shipping, push a `:sha-` image with a
+`HEALTHCHECK` and see `/app/update` bring the check to an installed app.
+
+What one would give operators:
+
+- the `H`/unhealthy flag in `/container` and WebFig
+- a transition line in `/log`, which RouterOS scripts and log actions can
+  act on
+- one status line readable over the API without a shell, e.g. the server
+  state plus "groups installing" or "unpaired"
+
+What it would cost or change:
+
+- **The `running` flag goes away** (finding 2). `test/integration/app-install.test.ts`
+  and the `chr-app-lab` skill poll `.running == "true"`, and README's
+  integration-test steps describe the same poll; all need to accept
+  `healthy`. Operators' scripts that use `where running` would miss the app.
+- **No lasting opt-out.** Turning it off takes `healthcheck: disable: true`
+  in YAML (a wipe) or `/container/set`, which doesn't last. An environment
+  switch read by the check can only skip the check's work and pass: RouterOS
+  still starts it every interval, and the container still shows
+  `healthy` instead of `running`, so it doesn't help scripts that look for
+  `running`.
+- **A process every interval.** curl to T3's well-known endpoint took 49 ms
+  and `t3app status --json` 200 ms as `node` on idle x86 KVM. arm64 is
+  unmeasured (`t3app status` takes about 6 s under TCG).
+- **The check must bound itself** (finding 4). It must also avoid commas
+  in its shell form: Docker stores the Dockerfile's
+  `HEALTHCHECK CMD <string>` as `CMD-SHELL`, which RouterOS cuts at commas.
+
+If it ships, the agent-tools review's rule applies: server health and group
+readiness are separate
+([REVIEW.md](../2026-11-agent-tools/REVIEW.md)). The exit code should mean
+"T3 answers on its port", and group or pairing state should only appear in
+the output. A `t3app health` verb in exec form (`["t3app", "health"]`)
+would fit the CLI conventions. Whether to ship it is a decision for an
+issue, not part of this research.
+
 ## Still to do (#7 plan)
 
+- **Phase 2 (health checks) is done** on x86. Still open: an image
+  `HEALTHCHECK` delivered to an `/app` from a registry by `/app/update`,
+  whether the check uses an image's own `SHELL`, whether an early pass ends
+  the start-period grace, a timing-only change restarting the container, and
+  the cost of a check on arm64.
 - **Phase 1 is done.** One combination is not measured: a non-root user in
   a privileged container *of the app image*, on capabilities and on cgroup
   writes. Getting there takes either new YAML on the app (which wipes its
@@ -201,9 +371,5 @@ actually works with a RouterOS peer is phase 3.
   capabilities, no cgroup child.
 - **`devices=` on real hardware** (finding 6), whenever a router with a
   spare USB or PCI device is in the lab.
-- **Phase 2: health checks.** 7.25.3's `/container` has `healthcheck-cmd`,
-  `-interval`, `-timeout`, `-retries`, `-start-period`, `-start-interval`,
-  `stop-on-unhealthy` and `restart-policy`. Check how `/app` YAML exposes
-  them, what RouterOS runs and logs, and whether a `t3app` check fits.
 - **Phase 3: protocols** against a peer CHR, tier by tier, producing the
   tools ↔ RouterOS commands/protocols map.
