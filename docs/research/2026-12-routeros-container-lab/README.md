@@ -10,7 +10,8 @@ RouterOS. This folder holds the evidence. General findings go to the
 skill. App-specific ones go to README's *Privileges by tool* table.
 
 This is a research topic folder: it grows over several sessions. Phase 1
-(capabilities) and phase 2 (health checks) are below.
+(capabilities), phase 2 (health checks) and phase 3's tier U (user-space
+protocols against RouterOS peers) are below.
 
 ## Method
 
@@ -356,6 +357,153 @@ the output. A `t3app health` verb in exec form (`["t3app", "health"]`)
 would fit the CLI conventions. Whether to ship it is a decision for an
 issue, not part of this research.
 
+## Phase 3: protocols against RouterOS peers
+
+Phase 3 runs the image's tools against real RouterOS, tier by tier
+(the tiers in
+[routeros-protocol-map.md](../2026-11-agent-tools/routeros-protocol-map.md)):
+**U** user space, **R** raw sockets, **A** interface and tunnel admin. Tier U
+is below; R and A follow in their own PRs.
+
+### Lab
+
+Two peers, because an agent in the app meets RouterOS in two places:
+
+- **the host**, `up016`, on the app's own bridge: the container is
+  `172.18.0.2` on `internal`, the host `172.18.0.1`. Nothing is routed or
+  NATed between them, and the host is the only router the container is
+  L2-adjacent to.
+- **a router beyond it**, `peer7`: a second quickchr CHR (7.25.3 x86, free
+  license, `user-manager` and `iot` packages) on a `socket::lab7` link to a
+  new `ether2` on `up016`. The link is `172.31.77.0/24` (`up016` `.1`,
+  `peer7` `.2`), and `peer7` has a route to `172.18.0.0/24` via `.1`.
+
+```sh
+quickchr add --name peer7 --version 7.25.3 --cpu 1 --mem 1024 \
+  --add-network user --add-network socket::lab7,capture=off
+quickchr start peer7
+quickchr set peer7 --package user-manager --package iot
+# up016: disable the app, shut down, then
+quickchr set up016 --add-network socket::lab7   # becomes ether2
+```
+
+`capture=off` gives `peer7`'s link NIC a capture filter that
+`quickchr set peer7 --capture ether2=on|off` switches, which writes a pcap of
+the link on the lab host. The p1 trial license wasn't applied to `peer7`:
+quickchr 0.10 no longer reads credentials from the keychain, and orca has
+none saved. So the throughput numbers below say nothing about speed. They
+show only that data flowed.
+
+[`tier-u.sh`](tier-u.sh) runs on the lab host with centrs and jq. It
+configures both routers, drives every test and removes what it added
+(`teardown` alone repeats the removal). It uploads
+[`tier-u-ctr.sh`](tier-u-ctr.sh) into the container and runs it there one
+subcommand at a time (listeners, clients, collection), each well under
+RouterOS's 60 s reply limit. The container side's output comes back
+base64-encoded because some `/container/shell` replies arrived with line
+breaks missing (finding 9). The lab user's password is random, uploaded as a
+file and never printed. The transcript is
+[`results/7.25.3-x86-chr-tier-u.txt`](results/7.25.3-x86-chr-tier-u.txt).
+
+### Tier U results (7.25.3 x86, as `node`)
+
+Every row ran as `node` (uid 1000, CapEff 0) in the unprivileged app
+container, unless the last column says otherwise. "Host" is `up016` on the
+app bridge; "peer" is `peer7` beyond it.
+
+| RouterOS side | Protocol / port | Tool in the image (group) | Direction | Result |
+|---|---|---|---|---|
+| `/snmp` | SNMP v2c, UDP 161 | `snmpwalk`, `snmpget` (core) | container → peer | works |
+| `/snmp/send-trap`, `trap-target` | SNMP trap, UDP **162** | `socat` listener, `tshark` decode (core, `capture`) | peer → container | `node` can't bind 162 (`Permission denied`); works from `user=root` (finding 3) |
+| `/ip/dns` `allow-remote-requests` | DNS, UDP 53 | `dig` (core) | container → peer | works |
+| `/user-manager` | RADIUS auth, UDP 1812 | `radtest` (core, `freeradius-utils`) | container → peer | Access-Accept; Access-Reject for a wrong password |
+| `/radius/incoming` | RADIUS CoA/Disconnect, UDP 3799 | `radclient` (core) | container → peer | signed Disconnect-NAK (no such session), so the exchange works |
+| `/tool/bandwidth-server` | btest, TCP 2000 + UDP | `centrs btest client` (core) | container → peer | TCP and UDP, receive and transmit |
+| `/tool/bandwidth-test` | btest, TCP 2000 + UDP | `centrs btest server` on 2000 (core) | host, peer → container | one TCP connection works. RouterOS's default 20 (also 2) gets `test unsupported` ([centrs#653](https://github.com/tikoci/centrs/issues/653)). UDP works from the host; from the peer, UDP receive gets nothing (finding 2) |
+| `/routing/bgp` | BGP, TCP 179 | BIRD (`routing`) on port 1179 | host, peer → container | sessions up, prefixes both ways. RouterOS dials `remote.port=1179`, so nobody binds 179 (finding 3) |
+| `/routing/bgp` | BGP, TCP 179 | BIRD (`routing`) | container → peer | session up, prefixes both ways (exploratory run, not in `tier-u.sh`). BIRD dials 179 from a high port and listens on 1179 |
+| `/system/logging/action` `target=remote` | syslog, UDP (port set: 5514) | `socat` (core) | peer → container | works. RouterOS sends no line end, so the messages run together in a file |
+| `/ip/traffic-flow` | NetFlow v9, UDP (port set: 9995) | `nfcapd`, `nfdump` (`capture`) | peer → container | works: flows to, from and through the peer's `ether2` |
+| `/tool/sniffer` streaming | TZSP, UDP (port set: 37008) | `tshark -i udpdump` (`capture`) | peer → container | works live without any capability; decodes as `tzsp:eth:ip:icmp` (finding 4) |
+| `/iot/mqtt` (`iot` package) | MQTT, TCP 1883 | broker `uvx --from amqtt amqtt`; `mosquitto_pub`/`_sub` (core) | both | the peer publishes to the container's broker and receives what the container publishes. The image has no broker (finding 6) |
+| `/tool/fetch` | HTTP (port set: 8080) | `python3 -m http.server` (core) | peer → container | works |
+| WebFig, `/ip/service www` | HTTP, TCP 80 | `curl` (core) | container → peer | works |
+| MNDP | UDP 5678 broadcast | `centrs discover` (core) | host ↔ container | finds the host on `internal/veth-app-t3code`. The peer is past an L3 hop, so it isn't seen (expected) |
+| MAC-Telnet | UDP 20561, L2 | `centrs execute <mac> --via mac-telnet` (core) | container → host | works |
+| API, REST | TCP 8728, 80 | `centrs execute --via native-api\|rest-api` (core) | container → host, peer | works |
+| SSH | TCP 22 | `centrs execute --via ssh` (core) | container → host | reached; `auth/failed` because centrs SSH takes keys only, and only a password was given. Key login untested |
+| ICMP echo | — | `ping` (iputils, core) | container → peer | **refused** as `node`: gid 1000 is outside `ping_group_range` `65534 65534` (phase 1). Tier R |
+
+### Findings (tier U)
+
+1. **Tier U needs no privilege on RouterOS.** Every user-space protocol
+   above worked as `node` in the unprivileged app container except SNMP
+   traps, which need a port below 1024. None needed `privileged`,
+   `devices=` or root.
+2. **The app's masquerade changes what a peer beyond the host sees.**
+   `/app` adds a dynamic rule, `chain=srcnat action=masquerade
+   in-interface=internal`. Every new flow the container opens is rewritten
+   to the host's egress address (`172.31.77.1` here), so:
+   - The peer must name the **host's** address wherever it checks the
+     sender: User Manager's `/user-manager/router`, `/radius` for incoming
+     CoA, and the BGP `remote.address` when BIRD dials out. NetFlow shows
+     the RADIUS flows as `172.31.77.1 → 172.31.77.2:1812`.
+   - Flows the peer opens toward the container (`172.18.0.2`, with a route
+     on the peer) keep their addresses, and so do their replies. No
+     `dst-nat` is needed. Syslog, NetFlow, TZSP, MQTT, fetch, BGP to 1179
+     and btest's control connection all worked that way.
+   - A **new flow from the container in answer to the peer** breaks. btest
+     UDP receive with the peer as client got nothing: the container's UDP
+     data left as `172.31.77.1:2017` and the peer answered with ICMP
+     ([capture](results/7.25.3-x86-chr-tier-u-nat-capture.txt)). A static
+     `srcnat action=accept` for the peer, placed above the dynamic rule,
+     fixed it (0 → 181 Mbps in the transcript). Whether that rule stays
+     above the dynamic one after the app is re-enabled is untested.
+   - The host itself is unaffected: traffic to the router is not
+     source-NATed. btest UDP receive from the host worked, as did BGP and
+     MNDP.
+3. **Ports below 1024 decide the rest of tier U.** `node` can't bind below
+   1024 (`ip_unprivileged_port_start` is 1024, phase 1). That matters only
+   where RouterOS can't be told another port. BGP can: RouterOS dials any
+   `remote.port`, and BIRD dials 179 from a high port. Syslog, NetFlow,
+   TZSP, MQTT and fetch can too. SNMP traps can't: `/snmp` has a
+   `trap-target` but no trap port, so a receiver needs 162 and root, or a
+   `dst-nat` on the host. As root, `socat` on 162 received the trap and
+   `tshark` decoded it (community `public`, the OID and `lab7-trap`).
+4. **Live TZSP works without capture privileges.** Wireshark's `udpdump`
+   extcap listens on a UDP port and hands the payload to the TZSP dissector,
+   so `tshark -i udpdump -o extcap.udpdump.port:37008 -o
+   extcap.udpdump.payload:tzsp` decoded RouterOS's sniffer stream live as
+   `node`. Run `udpdump` through the `tshark` wrapper, not directly: it lives
+   in the `capture` payload, and on its own it can't load `libwsutil.so.16`.
+   The wrapper's `LD_LIBRARY_PATH` reaches it as a child process.
+5. **MikroTik's L2 protocols reach the host only.** The container is on the
+   host's `internal` bridge, so MNDP discovery and MAC-Telnet work with the
+   host and with nothing beyond it. A router on the host's LAN would need
+   the container bridged there, which `/app` doesn't do.
+6. **No MQTT broker or RADIUS server in the image.** `uvx --from amqtt
+   amqtt` started a broker as `node` (24 packages fetched on first use, from
+   the uv cache after that). A RADIUS server for RouterOS-as-client (`/radius`
+   pointing at the container) wasn't tried: the image has only the
+   FreeRADIUS clients.
+7. **btest:** `centrs btest client` worked both ways over TCP and UDP
+   through the masquerade (UDP receive opens the NAT with a first datagram).
+   `centrs btest server` served one TCP connection, and UDP except as in
+   finding 2. RouterOS's default TCP test opens 20 connections, and that
+   gets `test unsupported` (centrs#653, open).
+8. **RouterOS details met on the way** (7.25.3): `/routing/bgp/connection`
+   needs `instance=` (`missing =instance=`), and `router-id` belongs to the
+   instance. `/ip/traffic-flow/target` takes no `comment`.
+   `/iot/mqtt/subscriptions/recv` keeps messages after their broker is
+   removed (the transcript lists three from three runs). `tcpdump` as root
+   in the image needs `-Z root`, because there is no `tcpdump` user to drop
+   to (`Couldn't find user 'tcpdump'`). That one is tier R.
+9. **`/container/shell` output lost line breaks.** Through `centrs execute`
+   (native API), some replies came back with lines run together, at what
+   look like chunk boundaries, e.g. `…/usr/bin/mosquitto_subuvx …`. Whether
+   RouterOS or centrs drops them is untested. `tier-u.sh` sidesteps it by
+   base64-encoding the container's output.
+
 ## Still to do (#7 plan)
 
 - **Phase 2 (health checks) is done** on x86. Still open: an image
@@ -371,5 +519,12 @@ issue, not part of this research.
   capabilities, no cgroup child.
 - **`devices=` on real hardware** (finding 6), whenever a router with a
   spare USB or PCI device is in the lab.
-- **Phase 3: protocols** against a peer CHR, tier by tier, producing the
-  tools ↔ RouterOS commands/protocols map.
+- **Phase 3, tier U is done** on x86 (above). Still open in tier U: a
+  RADIUS server in the container for RouterOS as client, SNMPv3, centrs SSH
+  with a key, `exabgp` through `uvx`, and whether a static NAT accept
+  stays above the app's dynamic masquerade across a re-enable.
+- **Phase 3, tiers R and A**: raw sockets (ping, ARP, OSPF, LLDP, PPPoE
+  discovery, live capture) and tunnels (WireGuard, IPsec, OpenVPN, SSTP,
+  L2TP, GRE/VXLAN), against the same two peers and in the same shape. Then
+  feed the map into README's *Privileges by tool* table, which today
+  records Docker results only.
