@@ -1,0 +1,58 @@
+# RouterOS 7.25.3 x86 CHRs (up016, peer7), 2026-12-17: #7 phase 3, tier U,
+# exploratory observations that tier-u.sh does not reproduce. Each block says
+# where it came from: the first scripted run (an earlier tier-u.sh, before the
+# container output was base64-encoded), or an interactive step in the session.
+# The scripted evidence is 7.25.3-x86-chr-tier-u.txt.
+
+## 1. /container/shell replies with line breaks missing (first scripted run)
+# Container side: a printf '%-14s %s\n' loop and plain echo lines, run through
+#   centrs execute --quickchr up016 '/container/shell app-t3code cmd="sh -l /tmp/<script> info"' --json
+# and printed from .data.ret with \r removed. Verbatim excerpt; note the joins:
+mosquitto_pub  /usr/bin/mosquitto_pub
+mosquitto_sub  /usr/bin/mosquitto_subuvx            /usr/local/bin/uvx
+python3        /usr/bin/python3
+text2pcap      /data/.local/share/t3code-tools/bin/text2pcapcentrs centrs 0.2.0-next.33BIRD version 2.17.6TShark (Wireshark) 4.4.19./data/.local/share/t3code-tools/groups/capture/amd64-trixie-b8cc74501ffdc588/root/usr/bin/nfcapd: Version: 1.7.5-release Options: NSEL-NEL ZSTD BZIP2 Date: Wed Oct 23 19:53:03 CEST 2024
+--- listeners (as node)bird exit 0
+--- dig @peer peer7.lab7172.31.77.2
+
+## 2. /ip/traffic-flow/target takes no comment (first scripted run)
+peer7> /ip/traffic-flow/target/add dst-address=172.18.0.2 port=9995 version=9 comment=lab7
+{"error":"RouterOS rejected the parameter \"comment\" while parsing the command."}
+{"error":"RouterOS rejected the parameter \"comment\" while parsing the command."}
+
+## 3. BGP on 7.25.3 needs an instance (interactive, peer7)
+peer7> /routing/bgp/connection/add name=c7a as=65002 local.role=ebgp remote.address=172.31.77.1 remote.as=65001 multihop=yes output.network=bgp-out router-id=172.31.77.2 ...
+"RouterOS rejected the parameter \"router-id\" while parsing the command."
+peer7> /routing/bgp/connection/add name=c7a as=65002 local.role=ebgp remote.address=172.31.77.1 remote.as=65001 multihop=yes output.network=bgp-out ...
+"RouterOS reported an error: missing =instance="
+peer7> /routing/bgp/instance/add name=i7 as=65002 router-id=172.31.77.2
+"*1"
+
+## 4. BGP with the container dialing out (interactive)
+# BIRD (as node) in app-t3code: local 172.18.0.2 port 1179 as 65001;
+# neighbor 172.31.77.2 port 179 as 65002; multihop; exports 10.88.88.0/24.
+# peer7: /routing/bgp/connection add instance=i7 remote.address=172.31.77.1
+#   (the host's link address: the app's masquerade) remote.as=65001 multihop=yes
+#   output.network=bgp-out (10.77.77.0/24)
+$ birdc -s /tmp/lab/bird.ctl show protocols a7
+a7         BGP        ---        up     21:24:05.376  Established
+$ birdc -s /tmp/lab/bird.ctl show route protocol a7
+10.77.77.0/24        unreachable [a7 21:24:05.385 from 172.31.77.2] * (100) [AS65002i]
+peer7> print /routing/bgp/session
+{"name":"c7a-1","ra":"172.31.77.1","rp":null,"lp":null,"established":"true","pc":"0"}
+peer7> print /ip/route where bgp
+{"dst-address":"10.88.88.0/24","gateway":"172.18.0.2"}
+
+## 5. tcpdump as root in the image (interactive, user=root)
+$ timeout 60 tcpdump -i any -w /tmp/lab/trap.pcap udp port 162
+(Promiscuous mode not supported on the "any" device)
+tcpdump: Couldn't find user 'tcpdump'
+
+## 6. An uploaded file in the container's /tmp, as node (interactive)
+# The file was uploaded with centrs transfer ... upload <f> pcie1/apps/t3code/t3code_root/tmp/<name>.
+$ stat -c "%a %U" /tmp
+1777 root
+$ ls -ln /tmp/cx-1797545672521875625.sh
+-rw-rw-rw- 1 0 0 194 Dec 17 22:14 /tmp/cx-1797545672521875625.sh
+$ rm /tmp/cx-1797545672521875625.sh
+rm: cannot remove '/tmp/cx-1797545672521875625.sh': Operation not permitted

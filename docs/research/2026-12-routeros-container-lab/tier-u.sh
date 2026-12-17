@@ -8,8 +8,17 @@
 #
 # Prerequisites (README, "Phase 3"): two quickchr CHRs on one socket:: link,
 # the host running the app, link addresses and the peer's route back to the
-# app network, and the user-manager and iot packages on the peer. `run` adds
-# everything else and removes it again at the end; `teardown` only removes.
+# app network, and the user-manager and iot packages on the peer.
+#
+# `run` records every item it adds (by RouterOS id) and every setting it
+# changes (with its value before) in $STATE, and undoes exactly those at the
+# end, also on an error or an interrupt. `teardown` replays a $STATE left by
+# a run that could not clean up. Setup steps the tests depend on stop the run.
+#
+# QC, if set, is the quickchr command (e.g. "bun .../quickchr/src/cli/index.ts").
+# With it the NAT test also captures the peer's link NIC, which needs that NIC
+# created with ,capture=off (README). The pcap is summarised, and stays in
+# quickchr's machine directory (it holds only the windows capture was on).
 set -u
 H=${H:-up016}            # quickchr name of the app host
 P=${P:-peer7}            # quickchr name of the peer CHR
@@ -19,32 +28,77 @@ P_IP=${P_IP:-172.31.77.2}  # peer, on the link
 H_IP=${H_IP:-172.18.0.1}   # host, on the app bridge
 C_IP=${C_IP:-172.18.0.2}   # container
 H_LINK=${H_LINK:-172.31.77.1} # host, on the link: what the peer sees after the app's masquerade
+QC=${QC:-}
+STATE=${STATE:-${TMPDIR:-/tmp}/tier-u-$H-$P.state}
 here=$(cd "$(dirname "$0")" && pwd)
-out=$(mktemp)
-trap 'rm -f "$out" "$out.b64"' EXIT
 tag=$(date +%s)
+out=$(mktemp)
 
 say() { printf '\n## %s\n' "$*"; }
-# ros <router> <command>: one RouterOS command; prints it and a compact result
+die() {
+	printf '\nABORT: %s\n' "$*"
+	exit 1
+}
+# ex <router> <command>: run one RouterOS command; JSON result in $out
+# (stdin from /dev/null throughout: teardown feeds its loop on stdin)
+ex() { centrs execute --quickchr "$1" --yes --timeout 60s "$2" --json </dev/null >"$out" 2>&1; }
+retr() { centrs retrieve --quickchr "$1" "$2" --format json </dev/null >"$out" 2>&1; }
+show() { jq -c 'if .ok then (.data | if type=="object" and has("ret") then .ret else . end) else {error: .error.summary} end' "$out"; }
+ok() { [ "$(jq -r .ok "$out" 2>/dev/null)" = true ]; }
+# ros <router> <command>: print the command and a compact result
 ros() {
 	printf '%s> %s\n' "$1" "$2"
-	centrs execute --quickchr "$1" --yes --timeout 60s "$2" --json 2>&1 |
-		jq -c 'if .ok then (.data | if type=="object" and has("ret") then .ret else . end) else {error: .error.summary} end'
+	ex "$1" "$2"
+	show
 }
-# ros_last <router> <command>: the last section only (bandwidth-test, fetch)
+# ros_last <router> <command>: the last section only (bandwidth-test, fetch, ping)
 ros_last() {
 	printf '%s> %s\n' "$1" "$2"
-	centrs execute --quickchr "$1" --yes --timeout 60s "$2" --json 2>&1 |
-		jq -c 'if .ok then (.data | if type=="array" then .[-1] else . end | del(.".section")) else {error: .error.summary} end'
+	ex "$1" "$2"
+	jq -c 'if .ok then (.data | if type=="array" then .[-1] else . end | del(.".section")) else {error: .error.summary} end' "$out"
 }
 get() { # get <router> <path> <jq filter>
 	printf '%s> print %s\n' "$1" "$2"
-	centrs retrieve --quickchr "$1" "$2" --format json 2>&1 |
+	centrs retrieve --quickchr "$1" "$2" --format json </dev/null 2>&1 |
 		jq -c ".data | if type==\"array\" then .[] else . end | $3"
 }
+# add <router> <menu> <args>: add an item, record its id for teardown; stop on failure
+add() {
+	printf '%s> %s/add %s\n' "$1" "$2" "$3"
+	ex "$1" "$2/add $3"
+	show
+	ok || die "$2/add failed on $1"
+	id=$(jq -r '.data.ret // empty' "$out")
+	# Some adds (/ip/route) answer without the id: find the item by its
+	# comment= or name= instead.
+	if [ -z "$id" ]; then
+		k=comment
+		v=$(printf '%s\n' "$3" | tr ' ' '\n' | sed -n 's/^comment=//p')
+		[ -z "$v" ] && k=name && v=$(printf '%s\n' "$3" | tr ' ' '\n' | sed -n 's/^name=//p')
+		retr "$1" "$2"
+		id=$(jq -r --arg k "$k" --arg v "$v" '[.data[]? | select(.[$k]==$v) | .".id"] | last // empty' "$out")
+	fi
+	case "$id" in
+	\**) echo "$1 rm $2 $id" >>"$STATE" ;;
+	*) die "no id from $2/add on $1" ;;
+	esac
+}
+# setting <router> <menu> <args>: save the current values of the keys in
+# <args> for teardown, then set them; stop on failure
+setting() {
+	keys=$(printf '%s\n' "$3" | tr ' ' '\n' | sed -n 's/=.*//p' | tr '\n' ' ')
+	retr "$1" "$2"
+	ok || die "could not read $2 on $1"
+	# A key RouterOS doesn't print is empty: restore it as "".
+	before=$(jq -r --arg k "$keys" '.data as $d | [$k | split(" ")[] | select(. != "") |
+		"\(.)=\"\($d[.] // "")\""] | join(" ")' "$out")
+	echo "$1 set $2 $before" >>"$STATE"
+	ros "$1" "$2/set $3"
+	ok || die "$2/set failed on $1"
+}
 # ctr [root] <subcommand> [args]: tier-u-ctr.sh in the container. Its output
-# comes back base64-encoded: /container/shell replies lose some line breaks
-# (seen at what look like chunk boundaries), and base64 doesn't care.
+# comes back base64-encoded: some /container/shell replies arrived with line
+# breaks missing (README, finding 9), and base64 doesn't care.
 ctr() {
 	u=""
 	if [ "$1" = root ]; then
@@ -53,45 +107,41 @@ ctr() {
 	fi
 	printf '%s%s$ tier-u-ctr.sh %s\n' "$CTR" "$u" "$*"
 	centrs execute --quickchr "$H" --yes --timeout 65s \
-		"/container/shell $CTR$u cmd=\"sh -l /tmp/tier-u-ctr-$tag.sh b64 $*\"" --json 2>&1 |
-		jq -r 'if .ok then .data.ret else "ERROR: " + .error.summary end' >"$out.b64"
-	if grep -q '^ERROR: ' "$out.b64"; then cat "$out.b64"; else tr -d '\r\n ' <"$out.b64" | base64 -d; fi
+		"/container/shell $CTR$u cmd=\"sh -l /tmp/tier-u-ctr-$tag.sh b64 $*\"" --json </dev/null >"$out.b64" 2>&1
+	if [ "$(jq -r .ok "$out.b64" 2>/dev/null)" = true ]; then
+		jq -r .data.ret "$out.b64" | tr -d '\r\n ' | base64 -d
+	else
+		jq -r '"ERROR: " + (.error.summary // "no JSON reply")' "$out.b64" 2>/dev/null || cat "$out.b64"
+	fi
+}
+upload_ctr() { # a new name each time: RouterOS /file can't overwrite in the container root
+	centrs transfer --quickchr "$H" upload "$here/tier-u-ctr.sh" "$DROP/tier-u-ctr-$tag.sh" </dev/null >/dev/null 2>&1
 }
 
 teardown() {
-	say "teardown"
-	ctr root stop # root, so it also stops the root trap listener
-	for r in "$P" "$H"; do
-		ros "$r" '/user/remove [find name=lab7]'
-		ros "$r" '/routing/bgp/connection/remove [find comment~"lab7"]'
+	trap - EXIT INT TERM
+	[ -f "$STATE" ] || {
+		echo "no state file $STATE: nothing to undo"
+		return 0
+	}
+	say "teardown (undo $STATE, last first)"
+	sed '1!G;h;$!d' "$STATE" | while read -r r kind rest; do
+		case "$kind" in
+		ctr) # a fresh copy under a new name: the run's copy may be gone
+			tag=$tag-td
+			upload_ctr && ctr root stop "$rest" ;;
+		rm) # rest: <menu> <id>
+			ros "$r" "${rest% *}/remove ${rest##* }" ;;
+		set) # rest: <menu> <key="value" ...>
+			m=${rest%% *}
+			v=${rest#"$m"}
+			[ -n "${v# }" ] && ros "$r" "$m/set${v}" ;;
+		cmd) ros "$r" "$rest" ;;
+		esac
 	done
-	ros "$P" '/routing/bgp/instance/remove [find name=i7]'
-	ros "$H" '/routing/bgp/instance/remove [find name=i16]'
-	ros "$P" '/ip/route/remove [find comment~"lab7-bgp"]'
-	ros "$P" '/ip/firewall/address-list/remove [find comment~"lab7"]'
-	ros "$P" '/system/logging/remove [find action=lab7]'
-	ros "$P" '/system/logging/action/remove [find name=lab7]'
-	ros "$P" "/ip/traffic-flow/target/remove [find dst-address=$C_IP]"
-	ros "$P" '/ip/traffic-flow/set enabled=no interfaces=all active-flow-timeout=30m inactive-flow-timeout=15s'
-	ros "$P" '/tool/sniffer/stop'
-	ros "$P" '/tool/sniffer/set streaming-enabled=no streaming-server=0.0.0.0 filter-interface="" filter-ip-protocol=""'
-	ros "$P" '/snmp/set enabled=no trap-target="" trap-version=1'
-	ros "$P" '/ip/dns/set allow-remote-requests=no'
-	ros "$P" '/ip/dns/static/remove [find name=peer7.lab7]'
-	ros "$P" '/tool/bandwidth-server/set authenticate=yes'
-	ros "$P" '/user-manager/user/remove [find name=alice]'
-	ros "$P" '/user-manager/router/remove [find name~"ctr"]'
-	ros "$P" '/user-manager/set enabled=no'
-	ros "$P" '/radius/remove [find comment~"lab7"]'
-	ros "$P" '/radius/incoming/set accept=no'
-	ros "$P" '/iot/mqtt/brokers/remove [find name=b7]'
-	ros "$P" '/file/remove [find name=lab7-fetch.txt]'
-	ros "$H" '/ip/firewall/nat/remove [find comment~"lab7"]'
+	rm -f "$STATE"
+	rm -f "$out" "$out.b64"
 }
-
-# A new name each time: RouterOS /file can't overwrite in the container root.
-centrs transfer --quickchr "$H" upload "$here/tier-u-ctr.sh" "$DROP/tier-u-ctr-$tag.sh" >/dev/null 2>&1 ||
-	{ echo "upload of tier-u-ctr.sh failed" >&2; exit 1; }
 
 case "${1:-run}" in
 teardown)
@@ -100,97 +150,125 @@ teardown)
 	;;
 run) ;;
 *)
-	sed -n '2,12p' "$0"
+	sed -n '2,20p' "$0"
 	exit 2
 	;;
 esac
+
+[ -f "$STATE" ] && die "$STATE exists: a previous run did not clean up; run 'sh tier-u.sh teardown' first"
+: >"$STATE"
+trap teardown EXIT
+trap 'exit 130' INT TERM
 
 say "tier U on $H (host) and $P (peer), $(date -u +%Y-%m-%dT%H:%MZ)"
 for r in "$H" "$P"; do get "$r" /system/resource '{version, "architecture-name", "board-name"}'; done
 get "$H" /container "select(.name==\"$CTR\") | {name, \"image-id\": .\"image-id\"[0:12], interface}"
 get "$H" /ip/firewall/nat 'select(.chain=="srcnat") | {action, "in-interface", "src-address", dynamic, comment}'
 
-say "upload a lab password (never printed)"
-pwf=$(mktemp)
-chmod 600 "$pwf"
-head -c 18 /dev/urandom | base64 | tr -d '/+=' >"$pwf"
-centrs transfer --quickchr "$H" upload "$pwf" "$DROP/lab7pw-$tag" >/dev/null 2>&1 && echo "uploaded lab7pw-$tag"
-pw=$(cat "$pwf")
-rm -f "$pwf"
+upload_ctr || die "upload of tier-u-ctr.sh failed"
+echo "$H ctr /tmp/lab7pw-$tag /tmp/tier-u-ctr-$tag.sh" >>"$STATE"
 ctr info
 
-say "RouterOS setup"
+say "lab user lab7 on both routers, password random and never printed or put in a command line"
+pwf=$(mktemp)
+rsc=$(mktemp)
+chmod 600 "$pwf" "$rsc"
+head -c 18 /dev/urandom | base64 | tr -d '/+=' >"$pwf"
+printf '/user/add name=lab7 group=full comment=lab7 password="%s"\n' "$(cat "$pwf")" >"$rsc"
 for r in "$H" "$P"; do
-	printf '%s> /user/add name=lab7 group=full password=*** comment=lab7\n' "$r"
-	centrs execute --quickchr "$r" --yes "/user/add name=lab7 group=full password=$pw comment=lab7" --json | jq -c .ok
+	centrs transfer --quickchr "$r" upload "$rsc" "lab7user-$tag.rsc" </dev/null >/dev/null 2>&1 || die "rsc upload to $r failed"
+	ros "$r" "/import file-name=lab7user-$tag.rsc"
+	ros "$r" "/file/remove lab7user-$tag.rsc"
+	retr "$r" /user
+	id=$(jq -r '.data[]? | select(.name=="lab7") | .".id"' "$out")
+	[ -n "$id" ] || die "lab7 user missing on $r"
+	echo "$r rm /user $id" >>"$STATE"
+	echo "$r: user lab7 is $id"
 done
-unset pw
-ros "$P" '/snmp/set enabled=yes'
-ros "$P" '/ip/dns/set allow-remote-requests=yes'
-ros "$P" "/ip/dns/static/add name=peer7.lab7 address=$P_IP comment=lab7"
-ros "$P" '/tool/bandwidth-server/set authenticate=no'
-ros "$P" "/system/logging/action/add name=lab7 target=remote remote=$C_IP remote-port=5514"
-ros "$P" '/system/logging/add topics=info action=lab7'
-ros "$P" '/ip/traffic-flow/set enabled=yes interfaces=ether2 active-flow-timeout=10s inactive-flow-timeout=10s'
-ros "$P" "/ip/traffic-flow/target/add dst-address=$C_IP port=9995 version=9"
-ros "$P" "/tool/sniffer/set streaming-enabled=yes streaming-server=$C_IP:37008 filter-interface=ether2 filter-ip-protocol=icmp"
-ros "$P" '/user-manager/set enabled=yes'
-ros "$P" "/user-manager/router/add name=lab7ctr address=$H_LINK shared-secret=lab7secret"
-ros "$P" '/user-manager/user/add name=alice password=alicepw'
-ros "$P" '/radius/incoming/set accept=yes'
-ros "$P" "/radius/add address=$H_LINK secret=lab7secret service=login comment=lab7"
-ros "$P" '/ip/route/add dst-address=10.77.77.0/24 blackhole comment=lab7-bgp'
-ros "$P" '/ip/firewall/address-list/add list=lab7-bgp address=10.77.77.0/24 comment=lab7'
-ros "$P" "/routing/bgp/instance/add name=i7 as=65002 router-id=$P_IP"
-ros "$H" "/routing/bgp/instance/add name=i16 as=65016 router-id=$H_IP"
+rm -f "$rsc"
+centrs transfer --quickchr "$H" upload "$pwf" "$DROP/lab7pw-$tag" </dev/null >/dev/null 2>&1 || die "password upload failed"
+rm -f "$pwf"
+ctr root own-pw "/tmp/lab7pw-$tag"
+
+say "RouterOS setup (peer unless named)"
+setting "$P" /snmp 'enabled=yes'
+setting "$P" /ip/dns 'allow-remote-requests=yes'
+add "$P" /ip/dns/static "name=peer7.lab7 address=$P_IP comment=lab7"
+setting "$P" /tool/bandwidth-server 'authenticate=no'
+add "$P" /system/logging/action "name=lab7x$tag target=remote remote=$C_IP remote-port=5514"
+add "$P" /system/logging "topics=info action=lab7x$tag"
+setting "$P" /ip/traffic-flow 'enabled=yes interfaces=ether2 active-flow-timeout=10s inactive-flow-timeout=10s'
+add "$P" /ip/traffic-flow/target "dst-address=$C_IP port=9995 version=9"
+setting "$P" /tool/sniffer "streaming-enabled=yes streaming-server=$C_IP:37008 filter-interface=ether2 filter-ip-protocol=icmp"
+setting "$P" /user-manager 'enabled=yes'
+add "$P" /user-manager/router "name=lab7-$tag address=$H_LINK shared-secret=lab7secret"
+add "$P" /user-manager/user 'name=alice password=alicepw'
+setting "$P" /radius/incoming 'accept=yes'
+add "$P" /radius "address=$H_LINK secret=lab7secret service=login comment=lab7"
+add "$P" /ip/route 'dst-address=10.77.77.0/24 blackhole comment=lab7-bgp'
+add "$P" /ip/firewall/address-list 'list=lab7-bgp address=10.77.77.0/24 comment=lab7'
+add "$P" /routing/bgp/instance "name=i7-$tag as=65002 router-id=$P_IP"
+add "$H" /routing/bgp/instance "name=i16-$tag as=65016 router-id=$H_IP"
 
 say "container listeners"
 ctr start "$P_IP" "$H_IP" "$C_IP"
+ctr broker
 
-say "BGP: both routers dial BIRD (as node) on 1179"
-ros "$P" "/routing/bgp/connection/add name=c7 instance=i7 local.role=ebgp remote.address=$C_IP remote.port=1179 remote.as=65001 multihop=yes output.network=lab7-bgp comment=lab7"
-ros "$H" "/routing/bgp/connection/add name=h16 instance=i16 local.role=ebgp remote.address=$C_IP remote.port=1179 remote.as=65001 comment=lab7"
+say "BGP: both routers dial BIRD (as node) on 1179; only the peer advertises a prefix back"
+add "$P" /routing/bgp/connection "name=c7 instance=i7-$tag local.role=ebgp remote.address=$C_IP remote.port=1179 remote.as=65001 multihop=yes output.network=lab7-bgp comment=lab7"
+add "$H" /routing/bgp/connection "name=h16 instance=i16-$tag local.role=ebgp remote.address=$C_IP remote.port=1179 remote.as=65001 comment=lab7"
 
 say "container as client: SNMP, DNS, ping, HTTP"
-ctr snmp-dns "$P_IP" "$H_IP"
+ctr snmp-dns "$P_IP"
 say "container as client: RADIUS"
 ctr radius "$P_IP"
 say "container as client: btest"
 ctr btest-client "$P_IP"
 say "container as client: centrs (MNDP, API, REST, SSH, MAC-Telnet)"
-ctr centrs "$P_IP" "$H_IP" "/tmp/lab7pw-$tag"
+ctr discover
+ctr api "$H_IP" "/tmp/lab7pw-$tag" native-api rest-api ssh
+ctr api "mndp:$H_IP" "/tmp/lab7pw-$tag" mac-telnet
+ctr api "$P_IP" "/tmp/lab7pw-$tag" native-api rest-api
 
-say "RouterOS as client of the container: btest server"
+say "RouterOS as btest client, the container as server ('receive' = the container sends)"
 for r in "$P" "$H"; do
-	for t in "tcp receive 1" "tcp transmit 1" "tcp receive 20" "udp receive 1" "udp transmit 1"; do
+	for t in "tcp receive 1" "tcp transmit 1" "tcp receive 2" "tcp receive 20" "tcp receive -" \
+		"udp receive 1" "udp transmit 1"; do
 		set -- $t
-		ros_last "$r" "/tool/bandwidth-test address=$C_IP protocol=$1 direction=$2 connection-count=$3 duration=3s"
+		c=" connection-count=$3"
+		[ "$3" = - ] && c="" # RouterOS's default
+		ros_last "$r" "/tool/bandwidth-test address=$C_IP protocol=$1 direction=$2$c duration=3s"
 	done
 done
 
 say "RouterOS as sender: syslog, TZSP, NetFlow (from traffic on the link), MQTT, fetch"
-ros "$P" '/log/info "lab7-syslog-1"'
+ros "$P" "/log/info \"lab7-syslog-1-$tag\""
+echo "$P cmd /tool/sniffer/stop" >>"$STATE"
 ros "$P" '/tool/sniffer/start'
 ros_last "$H" "/ping $P_IP count=4"
 ros_last "$P" "/ping $C_IP count=3"
 ros "$P" '/tool/sniffer/stop'
-ros "$P" "/iot/mqtt/brokers/add name=b7 address=$C_IP port=1883 client-id=peer7"
-ros "$P" '/iot/mqtt/connect broker=b7'
+add "$P" /iot/mqtt/brokers "name=b7-$tag address=$C_IP port=1883 client-id=peer7"
+ros "$P" "/iot/mqtt/connect broker=b7-$tag"
+echo "$P cmd /iot/mqtt/disconnect broker=b7-$tag" >>"$STATE" # a connected broker can't be removed
 sleep 3
-ros "$P" '/iot/mqtt/publish broker=b7 topic=lab7/up message=hello-from-peer7'
-ros "$P" '/iot/mqtt/subscribe broker=b7 topic=lab7/down'
-ctr mqtt-pub
+ros "$P" "/iot/mqtt/publish broker=b7-$tag topic=lab7/up message=hello-from-peer7-$tag"
+ros "$P" "/iot/mqtt/subscribe broker=b7-$tag topic=lab7/down"
+ctr mqtt-pub "$tag"
 sleep 2
-get "$P" /iot/mqtt/subscriptions/recv '{topic, data}'
-ros_last "$P" "/tool/fetch url=http://$C_IP:8080/fetchme.txt dst-path=lab7-fetch.txt"
+get "$P" /iot/mqtt/subscriptions/recv "select(.data | endswith(\"$tag\")) | {topic, data}"
+ros_last "$P" "/tool/fetch url=http://$C_IP:8080/fetchme.txt dst-path=lab7-fetch-$tag.txt"
 sleep 1
-get "$P" /file 'select(.name=="lab7-fetch.txt") | {name, contents}'
-ros "$P" '/log/info "lab7-syslog-2"'
+get "$P" /file "select(.name==\"lab7-fetch-$tag.txt\") | {name, contents}"
+retr "$P" /file
+id=$(jq -r --arg n "lab7-fetch-$tag.txt" '.data[]? | select(.name==$n) | .".id"' "$out")
+[ -n "$id" ] && echo "$P rm /file $id" >>"$STATE"
+ros "$P" "/log/info \"lab7-syslog-2-$tag\""
 
-say "SNMP trap: RouterOS sends to UDP 162 (no port setting)"
+say "SNMP trap: RouterOS sends to UDP 162 (/snmp has no trap port)"
 ctr trap-start
 ctr root trap-start
-ros "$P" "/snmp/set trap-target=$C_IP trap-version=2 trap-community=public"
+setting "$P" /snmp "trap-target=$C_IP trap-version=2 trap-community=public"
 ros "$P" '/snmp/send-trap oid=1.3.6.1.4.1.14988.77 type=string value=lab7-trap'
 sleep 2
 ctr trap-read
@@ -199,16 +277,34 @@ say "BGP state on the routers"
 sleep 5
 for r in "$P" "$H"; do
 	get "$r" /routing/bgp/session '{name, "remote.address", established}'
-	get "$r" /ip/route 'select(.bgp=="true") | {"dst-address", gateway}'
+	get "$r" /ip/route 'select(.bgp=="true") | {"dst-address", gateway, active}'
 done
 
 say "collect in the container (NetFlow waits for its 10 s flow timeout)"
 sleep 15
 ctr collect
 
-say "the app's masquerade and server-to-client UDP (btest udp receive from the peer)"
-ros_last "$P" "/tool/bandwidth-test address=$C_IP protocol=udp direction=receive duration=3s"
-ros "$H" "/ip/firewall/nat/add chain=srcnat src-address=$C_IP/32 dst-address=$P_IP/32 action=accept comment=lab7-no-masq place-before=0"
-ros_last "$P" "/tool/bandwidth-test address=$C_IP protocol=udp direction=receive duration=3s"
+say "the app's masquerade and a container-originated flow back to the peer (btest udp receive, peer as client)"
+pcap=""
+if [ -n "$QC" ]; then
+	since=$(date +%s)
+	pcap=$($QC set "$P" --capture ether2=on 2>&1 | grep -o '/[^ ]*\.pcap' | head -1)
+	echo "capturing $P ether2 (the pcap holds every window since $P started: only packets from now are summarised)"
+fi
+ros_last "$P" "/tool/bandwidth-test address=$C_IP protocol=udp direction=receive connection-count=1 duration=3s"
+if [ -n "$pcap" ]; then
+	$QC set "$P" --capture ether2=off >/dev/null 2>&1
+	echo "tcpdump -nr <pcap> (flows, by count):"
+	tcpdump -tt -nr "$pcap" 2>/dev/null | awk -v s="$since" '$1 >= s {print $3, $4, $5, $6}' |
+		sort | uniq -c | sort -rn | head -6
+	echo "tcpdump -nr <pcap> -v icmp (first):"
+	tcpdump -tt -nr "$pcap" -v icmp 2>/dev/null | awk -v s="$since" '/^[0-9]+\.[0-9]+ / { on = ($1 >= s) } on' | head -3
+	# Not deleted: QEMU keeps writing this file until the machine restarts
+	# (a new start makes a new one), so removing it loses later captures.
+	# It holds only what was captured while switched on, and stays local.
+fi
+add "$H" /ip/firewall/nat "chain=srcnat src-address=$C_IP/32 dst-address=$P_IP/32 action=accept comment=lab7-no-masq place-before=0"
+get "$H" /ip/firewall/nat 'select(.chain=="srcnat") | {action, "src-address", "dst-address", "in-interface", dynamic}'
+ros_last "$P" "/tool/bandwidth-test address=$C_IP protocol=udp direction=receive connection-count=1 duration=3s"
 
 teardown
