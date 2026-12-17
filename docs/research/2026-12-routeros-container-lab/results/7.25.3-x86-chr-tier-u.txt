@@ -5,8 +5,7 @@
 # Container commands run as node (uid 1000, CapEff 0) unless marked user=root.
 # "hostname> cmd" lines are RouterOS commands through centrs, followed by the
 # result: "" or {} for an empty reply, "*N" for a new item's id.
-
-## tier U on up016 (host) and peer7 (peer), 2026-12-17T22:25Z
+## tier U on up016 (host) and peer7 (peer), 2026-12-17T22:52Z
 up016> print /system/resource
 {"version":"7.25.3","architecture-name":"x86_64","board-name":"CHR QEMU Standard PC (i440FX + PIIX, 1996)"}
 peer7> print /system/resource
@@ -45,8 +44,8 @@ BIRD version 2.17.6
 TShark (Wireshark) 4.4.19.
 /data/.local/share/t3code-tools/groups/capture/amd64-trixie-b8cc74501ffdc588/root/usr/bin/nfcapd: Version: 1.7.5-release Options: NSEL-NEL ZSTD BZIP2 Date: Wed Oct 23 19:53:03 CEST 2024
 
---- how an uploaded file lands: this script
--rw-rw-rw- 1 0 0 9986 Dec 17 22:25 /tmp/tier-u-ctr-1797546333.sh
+--- this script, after tier-u.sh made it root's and 0644 and checked its hash
+-rw-r--r-- 1 0 0 11065 Dec 17 22:52 /tmp/tier-u-ctr-1797547956.sh
 
 --- udpdump run directly, not through the tshark wrapper
 /data/.local/share/t3code-tools/groups/capture/<id>/root/usr/lib/x86_64-linux-gnu/wireshark/extcap/udpdump
@@ -56,18 +55,18 @@ TShark (Wireshark) 4.4.19.
 14. udpdump (UDP Listener remote capture)
 
 ## lab user lab7 on both routers, password random and never printed or put in a command line
-up016> /import file-name=lab7user-1797546333.rsc
+up016> /import file-name=lab7user-1797547956.rsc
 "Script file loaded and executed successfully"
-up016> /file/remove lab7user-1797546333.rsc
+up016> /file/remove lab7user-1797547956.rsc
 ""
-up016: user lab7 is *6
-peer7> /import file-name=lab7user-1797546333.rsc
+up016: user lab7 is *2
+peer7> /import file-name=lab7user-1797547956.rsc
 "Script file loaded and executed successfully"
-peer7> /file/remove lab7user-1797546333.rsc
+peer7> /file/remove lab7user-1797547956.rsc
 ""
-peer7: user lab7 is *4
-app-t3code user=root$ tier-u-ctr.sh own-pw /tmp/lab7pw-1797546333
--rw------- 1000 1000
+peer7: user lab7 is *2
+app-t3code$ tier-u-ctr.sh mkdir-pw /tmp/lab7pw-1797547956
+drwx------ 1000 1000
 
 ## RouterOS setup (peer unless named)
 peer7> /snmp/set enabled=yes
@@ -78,10 +77,10 @@ peer7> /ip/dns/static/add name=peer7.lab7 address=172.31.77.2 comment=lab7
 "*1"
 peer7> /tool/bandwidth-server/set authenticate=no
 {}
-peer7> /system/logging/action/add name=lab7x1797546333 target=remote remote=172.18.0.2 remote-port=5514
-"*6"
-peer7> /system/logging/add topics=info action=lab7x1797546333
-"*7"
+peer7> /system/logging/action/add name=lab7x1797547956 target=remote remote=172.18.0.2 remote-port=5514
+"*4"
+peer7> /system/logging/add topics=info action=lab7x1797547956
+"*5"
 peer7> /ip/traffic-flow/set enabled=yes interfaces=ether2 active-flow-timeout=10s inactive-flow-timeout=10s
 {}
 peer7> /ip/traffic-flow/target/add dst-address=172.18.0.2 port=9995 version=9
@@ -90,10 +89,10 @@ peer7> /tool/sniffer/set streaming-enabled=yes streaming-server=172.18.0.2:37008
 {}
 peer7> /user-manager/set enabled=yes
 {}
-peer7> /user-manager/router/add name=lab7-1797546333 address=172.31.77.1 shared-secret=lab7secret
-"*3"
+peer7> /user-manager/router/add name=lab7-1797547956 address=172.31.77.1 shared-secret=lab7secret
+"*1"
 peer7> /user-manager/user/add name=alice password=alicepw
-"*3"
+"*1"
 peer7> /radius/incoming/set accept=yes
 {}
 peer7> /radius/add address=172.31.77.1 secret=lab7secret service=login comment=lab7
@@ -101,11 +100,11 @@ peer7> /radius/add address=172.31.77.1 secret=lab7secret service=login comment=l
 peer7> /ip/route/add dst-address=10.77.77.0/24 blackhole comment=lab7-bgp
 ""
 peer7> /ip/firewall/address-list/add list=lab7-bgp address=10.77.77.0/24 comment=lab7
-"*3"
-peer7> /routing/bgp/instance/add name=i7-1797546333 as=65002 router-id=172.31.77.2
-"*3"
-up016> /routing/bgp/instance/add name=i16-1797546333 as=65016 router-id=172.18.0.1
-"*8"
+"*1"
+peer7> /routing/bgp/instance/add name=i7-1797547956 as=65002 router-id=172.31.77.2
+"*1"
+up016> /routing/bgp/instance/add name=i16-1797547956 as=65016 router-id=172.18.0.1
+"*9"
 
 ## container listeners
 app-t3code$ tier-u-ctr.sh start 172.31.77.2 172.18.0.1 172.18.0.2
@@ -124,10 +123,10 @@ app-t3code$ tier-u-ctr.sh broker
 tcp 075B (1883) listening
 
 ## BGP: both routers dial BIRD (as node) on 1179; only the peer advertises a prefix back
-peer7> /routing/bgp/connection/add name=c7 instance=i7-1797546333 local.role=ebgp remote.address=172.18.0.2 remote.port=1179 remote.as=65001 multihop=yes output.network=lab7-bgp comment=lab7
-"*3"
-up016> /routing/bgp/connection/add name=h16 instance=i16-1797546333 local.role=ebgp remote.address=172.18.0.2 remote.port=1179 remote.as=65001 comment=lab7
-"*8"
+peer7> /routing/bgp/connection/add name=c7 instance=i7-1797547956 local.role=ebgp remote.address=172.18.0.2 remote.port=1179 remote.as=65001 multihop=yes output.network=lab7-bgp comment=lab7
+"*1"
+up016> /routing/bgp/connection/add name=h16 instance=i16-1797547956 local.role=ebgp remote.address=172.18.0.2 remote.port=1179 remote.as=65001 comment=lab7
+"*9"
 
 ## container as client: SNMP, DNS, ping, HTTP
 app-t3code$ tier-u-ctr.sh snmp-dns 172.31.77.2
@@ -135,7 +134,7 @@ app-t3code$ tier-u-ctr.sh snmp-dns 172.31.77.2
 --- snmpwalk -v2c system (peer)
 iso.3.6.1.2.1.1.1.0 = STRING: "RouterOS CHR 7.25.3"
 iso.3.6.1.2.1.1.2.0 = OID: iso.3.6.1.4.1.14988.1
-iso.3.6.1.2.1.1.3.0 = Timeticks: (62400) 0:10:24.00
+iso.3.6.1.2.1.1.3.0 = Timeticks: (20100) 0:03:21.00
 iso.3.6.1.2.1.1.4.0 = ""
 iso.3.6.1.2.1.1.5.0 = STRING: "peer7"
 iso.3.6.1.2.1.1.6.0 = ""
@@ -157,40 +156,40 @@ http 200
 app-t3code$ tier-u-ctr.sh radius 172.31.77.2
 
 --- radtest PAP to User Manager, right password
-Received Access-Accept Id 51 from 172.31.77.2:1812 to 172.18.0.2:45326 length 48
+Received Access-Accept Id 131 from 172.31.77.2:1812 to 172.18.0.2:48448 length 48
 
 --- radtest PAP, wrong password
-Received Access-Reject Id 195 from 172.31.77.2:1812 to 172.18.0.2:49801 length 67
+Received Access-Reject Id 95 from 172.31.77.2:1812 to 172.18.0.2:50876 length 67
 	Reply-Message = "Username or Password wrong."
 
 --- radclient Disconnect-Request to /radius/incoming (3799), right secret
-Received Disconnect-NAK Id 149 from 172.31.77.2:3799 to 172.18.0.2:46193 length 44
+Received Disconnect-NAK Id 220 from 172.31.77.2:3799 to 172.18.0.2:54876 length 44
 	Error-Cause = Unsupported-Extension
 
 --- radclient Disconnect-Request, wrong secret
-(0) No reply from server for ID 106 socket 3
+(0) No reply from server for ID 3 socket 3
 
 ## container as client: btest
 app-t3code$ tier-u-ctr.sh btest-client 172.31.77.2
 
 --- centrs btest client tcp receive (peer)
-tcp receive done: rx 1.23 Mbps over 4.0s (duration-elapsed)
+tcp receive done: rx 1.44 Mbps over 4.0s (duration-elapsed)
 
 --- centrs btest client tcp transmit (peer)
-tcp transmit done: tx 209.83 Mbps over 4.0s (duration-elapsed)
+tcp transmit done: tx 210.35 Mbps over 4.0s (duration-elapsed)
 
 --- centrs btest client udp receive (peer)
-udp receive done: rx 818.59 Kbps over 4.0s, lost 127509 (duration-elapsed)
+udp receive done: rx 827.36 Kbps over 4.0s, lost 145316 (duration-elapsed)
 
 --- centrs btest client udp transmit (peer)
-udp transmit done: tx 218.69 Mbps over 4.0s (duration-elapsed)
+udp transmit done: tx 201.35 Mbps over 4.0s (duration-elapsed)
 
 ## container as client: centrs (MNDP, API, REST, SSH, MAC-Telnet)
 app-t3code$ tier-u-ctr.sh discover
 
 --- centrs discover (MNDP, 20 s)
 {"identity":"up016","interfaceName":"internal/veth-app-t3code","ipv4":"172.18.0.1","mac":"60:b4:42:2f:56:6d"}
-app-t3code$ tier-u-ctr.sh api 172.18.0.1 /tmp/lab7pw-1797546333 native-api rest-api ssh
+app-t3code$ tier-u-ctr.sh api 172.18.0.1 /tmp/lab7pw-1797547956/pw native-api rest-api ssh
 
 --- centrs execute 172.18.0.1 --via native-api /system/identity/print
 {"ok":true,"data":{"name":"up016"},"error":null}
@@ -200,11 +199,11 @@ app-t3code$ tier-u-ctr.sh api 172.18.0.1 /tmp/lab7pw-1797546333 native-api rest-
 
 --- centrs execute 172.18.0.1 --via ssh /system/identity/print
 {"ok":false,"data":null,"error":"auth/failed"}
-app-t3code$ tier-u-ctr.sh api mndp:172.18.0.1 /tmp/lab7pw-1797546333 mac-telnet
+app-t3code$ tier-u-ctr.sh api mndp:172.18.0.1 /tmp/lab7pw-1797547956/pw mac-telnet
 
 --- centrs execute 60:b4:42:2f:56:6d --via mac-telnet /system/identity/print
 {"ok":true,"data":"  name: up016","error":null}
-app-t3code$ tier-u-ctr.sh api 172.31.77.2 /tmp/lab7pw-1797546333 native-api rest-api
+app-t3code$ tier-u-ctr.sh api 172.31.77.2 /tmp/lab7pw-1797547956/pw native-api rest-api
 
 --- centrs execute 172.31.77.2 --via native-api /system/identity/print
 {"ok":true,"data":{"name":"peer7"},"error":null}
@@ -214,9 +213,9 @@ app-t3code$ tier-u-ctr.sh api 172.31.77.2 /tmp/lab7pw-1797546333 native-api rest
 
 ## RouterOS as btest client, the container as server ('receive' = the container sends)
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","rx-current":"220709952","rx-10-second-average":"227007808","rx-total-average":"227007808","random-data":"false","direction":"receive","connection-count":"1"}
+{"status":"done testing","duration":"3s","rx-current":"232525632","rx-10-second-average":"233482976","rx-total-average":"233482976","random-data":"false","direction":"receive","connection-count":"1"}
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=transmit connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","tx-current":"996224","tx-10-second-average":"1138880","tx-total-average":"1138880","random-data":"false","direction":"transmit","connection-count":"1","local-cpu-load":"0","remote-cpu-load":"0"}
+{"status":"done testing","duration":"3s","tx-current":"949888","tx-10-second-average":"1088896","tx-total-average":"1088896","random-data":"false","direction":"transmit","connection-count":"1"}
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive connection-count=2 duration=3s
 {"status":"test unsupported","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","random-data":"false","direction":"receive","connection-count":"2"}
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive connection-count=20 duration=3s
@@ -224,13 +223,13 @@ peer7> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive co
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive duration=3s
 {"status":"test unsupported","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","random-data":"false","direction":"receive","connection-count":"20"}
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=udp direction=receive connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","lost-packets":"0","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1","local-cpu-load":"20","remote-cpu-load":"0"}
+{"status":"done testing","duration":"3s","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","lost-packets":"0","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1","local-cpu-load":"32","remote-cpu-load":"0"}
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=udp direction=transmit connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","tx-current":"930304","tx-10-second-average":"1118720","tx-total-average":"1118720","random-data":"false","direction":"transmit","tx-size":"1500","connection-count":"1","local-cpu-load":"0","remote-cpu-load":"0"}
+{"status":"done testing","duration":"3s","tx-current":"930304","tx-10-second-average":"1195264","tx-total-average":"1195264","random-data":"false","direction":"transmit","tx-size":"1500","connection-count":"1"}
 up016> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","rx-current":"15102902272","rx-10-second-average":"13688897536","rx-total-average":"13688897536","random-data":"false","direction":"receive","connection-count":"1"}
+{"status":"done testing","duration":"3s","rx-current":"14698414080","rx-10-second-average":"13482590208","rx-total-average":"13482590208","random-data":"false","direction":"receive","connection-count":"1"}
 up016> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=transmit connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","tx-current":"138412032","tx-10-second-average":"134232576","tx-total-average":"134232576","random-data":"false","direction":"transmit","connection-count":"1"}
+{"status":"done testing","duration":"3s","tx-current":"138412032","tx-10-second-average":"132441216","tx-total-average":"132441216","random-data":"false","direction":"transmit","connection-count":"1"}
 up016> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive connection-count=2 duration=3s
 {"status":"test unsupported","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","random-data":"false","direction":"receive","connection-count":"2"}
 up016> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive connection-count=20 duration=3s
@@ -238,40 +237,40 @@ up016> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive co
 up016> /tool/bandwidth-test address=172.18.0.2 protocol=tcp direction=receive duration=3s
 {"status":"test unsupported","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","random-data":"false","direction":"receive","connection-count":"20"}
 up016> /tool/bandwidth-test address=172.18.0.2 protocol=udp direction=receive connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","rx-current":"9732000","rx-10-second-average":"576822000","rx-total-average":"576822000","lost-packets":"0","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1"}
+{"status":"done testing","duration":"3s","rx-current":"9984000","rx-10-second-average":"300462000","rx-total-average":"300462000","lost-packets":"0","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1"}
 up016> /tool/bandwidth-test address=172.18.0.2 protocol=udp direction=transmit connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","tx-current":"841065472","tx-10-second-average":"1091906048","tx-total-average":"1091906048","random-data":"false","direction":"transmit","tx-size":"1500","connection-count":"1","local-cpu-load":"46","remote-cpu-load":"0"}
+{"status":"done testing","duration":"3s","tx-current":"861014016","tx-10-second-average":"1105479848","tx-total-average":"1105479848","random-data":"false","direction":"transmit","tx-size":"1500","connection-count":"1","local-cpu-load":"46","remote-cpu-load":"0"}
 
 ## RouterOS as sender: syslog, TZSP, NetFlow (from traffic on the link), MQTT, fetch
-peer7> /log/info "lab7-syslog-1-1797546333"
+peer7> /log/info "lab7-syslog-1-1797547956"
 ""
 peer7> /tool/sniffer/start
 {}
 up016> /ping 172.31.77.2 count=4
-{"ret":"  SEQ HOST                                     SIZE TTL TIME       STATUS      \r\n    0 172.31.77.2                                56  64 557us     \r\n    1 172.31.77.2                                56  64 560us     \r\n    2 172.31.77.2                                56  64 714us     \r\n    3 172.31.77.2                                56  64 756us     \r\n    sent=4 received=4 packet-loss=0% min-rtt=557us avg-rtt=646us \r\n   max-rtt=756us "}
+{"ret":"  SEQ HOST                                     SIZE TTL TIME       STATUS      \r\n    0 172.31.77.2                                56  64 444us     \r\n    1 172.31.77.2                                56  64 745us     \r\n    2 172.31.77.2                                56  64 601us     \r\n    3 172.31.77.2                                56  64 678us     \r\n    sent=4 received=4 packet-loss=0% min-rtt=444us avg-rtt=617us \r\n   max-rtt=745us "}
 peer7> /ping 172.18.0.2 count=3
-{"ret":"  SEQ HOST                                     SIZE TTL TIME       STATUS      \r\n    0 172.18.0.2                                 56  63 649us     \r\n    1 172.18.0.2                                 56  63 767us     \r\n    2 172.18.0.2                                 56  63 896us     \r\n    sent=3 received=3 packet-loss=0% min-rtt=649us avg-rtt=770us \r\n   max-rtt=896us "}
+{"ret":"  SEQ HOST                                     SIZE TTL TIME       STATUS      \r\n    0 172.18.0.2                                 56  63 573us     \r\n    1 172.18.0.2                                 56  63 796us     \r\n    2 172.18.0.2                                 56  63 845us     \r\n    sent=3 received=3 packet-loss=0% min-rtt=573us avg-rtt=738us \r\n   max-rtt=845us "}
 peer7> /tool/sniffer/stop
 {}
-peer7> /iot/mqtt/brokers/add name=b7-1797546333 address=172.18.0.2 port=1883 client-id=peer7
-"*3"
-peer7> /iot/mqtt/connect broker=b7-1797546333
+peer7> /iot/mqtt/brokers/add name=b7-1797547956 address=172.18.0.2 port=1883 client-id=peer7
+"*5"
+peer7> /iot/mqtt/connect broker=b7-1797547956
 {}
-peer7> /iot/mqtt/publish broker=b7-1797546333 topic=lab7/up message=hello-from-peer7-1797546333
+peer7> /iot/mqtt/publish broker=b7-1797547956 topic=lab7/up message=hello-from-peer7-1797547956
 {}
-peer7> /iot/mqtt/subscribe broker=b7-1797546333 topic=lab7/down
+peer7> /iot/mqtt/subscribe broker=b7-1797547956 topic=lab7/down
 {}
-app-t3code$ tier-u-ctr.sh mqtt-pub 1797546333
+app-t3code$ tier-u-ctr.sh mqtt-pub 1797547956
 
---- mosquitto_pub lab7/down hello-from-container-1797546333
+--- mosquitto_pub lab7/down hello-from-container-1797547956
 published
 peer7> print /iot/mqtt/subscriptions/recv
-{"topic":"lab7/down","data":"hello-from-container-1797546333"}
-peer7> /tool/fetch url=http://172.18.0.2:8080/fetchme.txt dst-path=lab7-fetch-1797546333.txt
+{"topic":"lab7/down","data":"hello-from-container-1797547956"}
+peer7> /tool/fetch url=http://172.18.0.2:8080/fetchme.txt dst-path=lab7-fetch-1797547956.txt
 {"status":"finished","code":"200","downloaded":"1","total":"1","duration":"1s"}
 peer7> print /file
-{"name":"lab7-fetch-1797546333.txt","contents":"lab7-fetch-payload\n"}
-peer7> /log/info "lab7-syslog-2-1797546333"
+{"name":"lab7-fetch-1797547956.txt","contents":"lab7-fetch-payload\n"}
+peer7> /log/info "lab7-syslog-2-1797547956"
 ""
 
 ## SNMP trap: RouterOS sends to UDP 162 (/snmp has no trap port)
@@ -279,8 +278,8 @@ app-t3code$ tier-u-ctr.sh trap-start
 
 --- UDP 162 listener as node
 udp 162 NOT listening
-2026/12/17 22:27:35 socat[4302] E bind(5, {AF=2 0.0.0.0:162}, 16): Permission denied
-app-t3code user=root$ tier-u-ctr.sh trap-start
+2026/12/17 22:54:39 socat[4859] E bind(5, {AF=2 0.0.0.0:162}, 16): Permission denied
+app-t3code user=root$ tier-u-ctr.sh trap-start /tmp/lab7trap-1797547956
 
 --- UDP 162 listener as root
 udp 162 listening
@@ -288,9 +287,10 @@ peer7> /snmp/set trap-target=172.18.0.2 trap-version=2 trap-community=public
 {}
 peer7> /snmp/send-trap oid=1.3.6.1.4.1.14988.77 type=string value=lab7-trap
 {}
-app-t3code$ tier-u-ctr.sh trap-read
+app-t3code user=root$ tier-u-ctr.sh trap-read /tmp/lab7trap-1797547956
 
 --- trap datagram decoded with tshark
+Running as user "root" and group "root". This could be dangerous.
 public	1.3.6.1.2.1.1.3.0,1.3.6.1.6.3.1.1.4.1.0,1.3.6.1.6.3.18.1.3,1.3.6.1.4.1.14988.77	00000000000000000000ffffac1f4d02,6c6162372d74726170
 
 ## BGP state on the routers
@@ -307,47 +307,44 @@ up016> print /ip/route
 app-t3code$ tier-u-ctr.sh collect
 
 --- syslog datagrams received on UDP 5514: the bytes around each lab7 message
-script,info lab7-syslog-1-1797546333
-script,info lab7-syslog-2-1797546333
-0003200   o       l   a   b   7   -   s   y   s   l   o   g   -   1   -
-0003220   1   7   9   7   5   4   6   3   3   3   s   y   s   t   e   m
---
-0005700   l   a   b   7   -   s   y   s   l   o   g   -   2   -   1   7
-0005720   9   7   5   4   6   3   3   3   s   y   s   t   e   m   ,   i
+script,info lab7-syslog-1-1797547956
+script,info lab7-syslog-2-1797547956
+0003300       l   a   b   7   -   s   y   s   l   o   g   -   1   -   1
+0003320   7   9   7   5   4   7   9   5   6   s   y   s   t   e   m   ,
 
 --- NetFlow (nfcapd stopped to flush; nfdump)
       9 UDP 172.31.77.2 -> 172.18.0.2: 9995
       8 UDP fe80::7..f1:9386 -> ff02::1: 5678
       6 UDP 172.31.77.2 -> 172.31.77.1: 1813
       6 TCP 172.31.77.2 -> 172.18.0.2: 2000
-      4 UDP fe80::2..90:47b6 -> ff02::1: 5678
+      5 UDP fe80::2..90:47b6 -> ff02::1: 5678
+      5 UDP 172.31.77.1 -> 255.255.255.255: 5678
+      4 UDP 172.31.77.2 -> 172.18.0.2: 5514
       4 TCP 172.31.77.1 -> 172.31.77.2: 2000
       4 ICMP 172.31.77.1 -> 172.31.77.2: 0.0
-      3 UDP 172.31.77.1 -> 255.255.255.255: 5678
+      3 TCP 172.31.77.2 -> 172.18.0.2: 1179
+      3 TCP 172.18.0.2 -> 172.31.77.2: 34499
       3 ICMP 172.31.77.2 -> 172.31.77.1: 0.0
-      2 UDP 172.31.77.2 -> 172.18.0.2: 5514
+      2 UDP 172.31.77.1 -> 172.31.77.2: 3799
       2 ICMP 172.18.0.2 -> 172.31.77.2: 0.0
-      1 UDP 172.31.77.2 -> 172.31.77.1: 2267
-      1 UDP 172.31.77.2 -> 172.18.0.2: 37008
-      1 UDP 172.31.77.2 -> 172.18.0.2: 2007
-Summary: total flows: 80, total bytes: 901.8 M, total packets: 652034, avg bps: 55.8 M, avg pps: 5040, avg bpp: 1383
+Summary: total flows: 92, total bytes: 956.5 M, total packets: 685477, avg bps: 58.8 M, avg pps: 5264, avg bpp: 1395
 
 --- TZSP via udpdump (tshark stopped to close the file)
-    1   0.000000  172.31.77.1 → 172.31.77.2  ICMP 119 Echo (ping) request  id=0x2e15, seq=0/0, ttl=255
-    2   0.000017  172.31.77.2 → 172.31.77.1  ICMP 119 Echo (ping) reply    id=0x2e15, seq=0/0, ttl=64 (request in 1)
-    3   1.001843  172.31.77.1 → 172.31.77.2  ICMP 119 Echo (ping) request  id=0x2e15, seq=256/1, ttl=255
-    4   1.001873  172.31.77.2 → 172.31.77.1  ICMP 119 Echo (ping) reply    id=0x2e15, seq=256/1, ttl=64 (request in 3)
-    5   2.004133  172.31.77.1 → 172.31.77.2  ICMP 119 Echo (ping) request  id=0x2e15, seq=512/2, ttl=255
-    6   2.004153  172.31.77.2 → 172.31.77.1  ICMP 119 Echo (ping) reply    id=0x2e15, seq=512/2, ttl=64 (request in 5)
+    1   0.000000  172.31.77.1 → 172.31.77.2  ICMP 119 Echo (ping) request  id=0x5118, seq=0/0, ttl=255
+    2   0.000028  172.31.77.2 → 172.31.77.1  ICMP 119 Echo (ping) reply    id=0x5118, seq=0/0, ttl=64 (request in 1)
+    3   1.002263  172.31.77.1 → 172.31.77.2  ICMP 119 Echo (ping) request  id=0x5118, seq=256/1, ttl=255
+    4   1.002280  172.31.77.2 → 172.31.77.1  ICMP 119 Echo (ping) reply    id=0x5118, seq=256/1, ttl=64 (request in 3)
+    5   2.004473  172.31.77.1 → 172.31.77.2  ICMP 119 Echo (ping) request  id=0x5118, seq=512/2, ttl=255
+    6   2.004492  172.31.77.2 → 172.31.77.1  ICMP 119 Echo (ping) reply    id=0x5118, seq=512/2, ttl=64 (request in 5)
      14 exported_pdu:tzsp:eth:ethertype:ip:icmp:data
 
 --- BIRD
-p7         BGP        ---        up     22:25:49.764  Established   
-h16        BGP        ---        up     22:25:50.014  Established   
+p7         BGP        ---        up     22:52:53.037  Established   
+h16        BGP        ---        up     22:52:53.291  Established   
 Table master4:
-10.88.88.0/24        blackhole [s7 22:25:45.186] * (200)
+10.88.88.0/24        blackhole [s7 22:52:48.466] * (200)
 	Type: static univ
-10.77.77.0/24        unreachable [p7 22:25:49.775 from 172.31.77.2] * (100) [AS65002i]
+10.77.77.0/24        unreachable [p7 22:52:53.054 from 172.31.77.2] * (100) [AS65002i]
 	Type: BGP univ
 	BGP.origin: IGP
 	BGP.as_path: 65002
@@ -355,78 +352,90 @@ Table master4:
 	BGP.local_pref: 100
 
 --- MQTT received by mosquitto_sub
-lab7/up hello-from-peer7-1797546333
-lab7/down hello-from-container-1797546333
+lab7/up hello-from-peer7-1797547956
+lab7/down hello-from-container-1797547956
 
 --- btest server log
-session 172.31.77.2 udp receive  rx 817.61 Kbps
-session 172.18.0.1 tcp transmit  tx 9.67 Gbps
-session 172.18.0.1 tcp receive  rx 90.86 Mbps
-session 172.18.0.1 tcp transmit  tx 2.10 Mbps
-session 172.18.0.1 tcp transmit  tx 3.66 Mbps
-session 172.18.0.1 tcp transmit  tx 0 bps
-session 172.18.0.1 udp transmit  tx 291.10 Mbps
-session 172.18.0.1 udp receive  rx 819.81 Mbps
+session 172.31.77.2 udp receive  rx 852.91 Kbps
+session 172.18.0.1 tcp transmit  tx 9.65 Gbps
+session 172.18.0.1 tcp receive  rx 93.34 Mbps
+session 172.18.0.1 tcp transmit  tx 2.09 Mbps
+session 172.18.0.1 tcp transmit  tx 2.09 Mbps
+session 172.18.0.1 tcp transmit  tx 1.05 Mbps
+session 172.18.0.1 udp transmit  tx 152.89 Mbps
+session 172.18.0.1 udp receive  rx 829.78 Mbps
 
 --- HTTP server log
-172.31.77.2 - - [17/Dec/2026 22:27:31] "GET /fetchme.txt HTTP/1.1" 200 -
+172.31.77.2 - - [17/Dec/2026 22:54:36] "GET /fetchme.txt HTTP/1.1" 200 -
 
 ## the app's masquerade and a container-originated flow back to the peer (btest udp receive, peer as client)
 capturing peer7 ether2 (the pcap holds every window since peer7 started: only packets from now are summarised)
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=udp direction=receive connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","lost-packets":"0","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1"}
+{"status":"done testing","duration":"3s","rx-current":"0","rx-10-second-average":"0","rx-total-average":"0","lost-packets":"0","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1","local-cpu-load":"15","remote-cpu-load":"0"}
 tcpdump -nr <pcap> (flows, by count):
-  75035 172.31.77.1.2015 > 172.31.77.2.2271: UDP,
-  74555 172.31.77.1 > 172.31.77.2: ip-proto-17
-    264 172.31.77.2 > 172.31.77.1: ICMP
-      6 172.31.77.2.38772 > 172.18.0.2.2000: Flags
-      5 172.18.0.2.2000 > 172.31.77.2.38772: Flags
-      1 172.31.77.2.49243 > 172.18.0.2.5514: UDP,
+  78098 172.31.77.1.2015 > 172.31.77.2.2271: UDP,
+  77565 172.31.77.1 > 172.31.77.2: ip-proto-17
+    296 172.31.77.2 > 172.31.77.1: ICMP
+     14 172.31.77.2.32972 > 172.18.0.2.2000: Flags
+     11 172.18.0.2.2000 > 172.31.77.2.32972: Flags
+      2 172.31.77.2.43928 > 172.18.0.2.5514: UDP,
 tcpdump -nr <pcap> -v icmp (first):
-1797546486.011077 IP (tos 0xc0, ttl 64, id 54414, offset 0, flags [none], proto ICMP (1), length 576)
+1797548110.438012 IP (tos 0xc0, ttl 64, id 30761, offset 0, flags [none], proto ICMP (1), length 576)
     172.31.77.2 > 172.31.77.1: ICMP 172.31.77.2 udp port 2271 unreachable, length 556
-	IP (tos 0x0, ttl 63, id 41035, offset 0, flags [none], proto UDP (17), length 1528)
+	IP (tos 0x0, ttl 63, id 24041, offset 0, flags [none], proto UDP (17), length 1528)
 up016> /ip/firewall/nat/add chain=srcnat src-address=172.18.0.2/32 dst-address=172.31.77.2/32 action=accept comment=lab7-no-masq place-before=0
-"*C"
+"*D"
 up016> print /ip/firewall/nat
 {"action":"accept","src-address":"172.18.0.2","dst-address":"172.31.77.2","in-interface":null,"dynamic":"false"}
 {"action":"masquerade","src-address":"172.31.99.0/24","dst-address":null,"in-interface":null,"dynamic":"false"}
 {"action":"masquerade","src-address":null,"dst-address":null,"in-interface":"internal","dynamic":"true"}
 peer7> /tool/bandwidth-test address=172.18.0.2 protocol=udp direction=receive connection-count=1 duration=3s
-{"status":"done testing","duration":"3s","rx-current":"11964000","rx-10-second-average":"275448000","rx-total-average":"275448000","lost-packets":"87","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1"}
+{"status":"done testing","duration":"3s","rx-current":"12264000","rx-10-second-average":"278724000","rx-total-average":"278724000","lost-packets":"133","random-data":"false","direction":"receive","rx-size":"1500","connection-count":"1"}
 
 ## teardown (undo /tmp/tier-u-up016-peer7.state, last first)
-up016> /ip/firewall/nat/remove *C
+up016> /ip/firewall/nat/remove *D
 ""
+quickchr set peer7 --capture ether2=off
+Capture on peer7: ether2=off
+  ether2: /home/amm0bot/.local/share/quickchr/machines/peer7/captures/ether2-20261217T224930Z.pcap
 peer7> /snmp/set trap-target="" trap-version="1" trap-community="public"
 {}
-peer7> /file/remove **DnelqqL2VOFxUXmrzitddEkP0gJlJ19WUn7VF26W
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/lab7trap-1797547956
+removed /tmp/lab7trap-1797547956
+peer7> /file/remove **DnelqqL2VOFxUXmrzitddEkP0gJlJ1EyGVYvkxzY
 ""
-peer7> /iot/mqtt/disconnect broker=b7-1797546333
+peer7> /iot/mqtt/disconnect broker=b7-1797547956
 {}
-peer7> /iot/mqtt/brokers/remove *3
+peer7> /iot/mqtt/brokers/remove *5
 ""
 peer7> /tool/sniffer/stop
 {}
-up016> /routing/bgp/connection/remove *8
+up016> /routing/bgp/connection/remove *9
 ""
-peer7> /routing/bgp/connection/remove *3
+peer7> /routing/bgp/connection/remove *1
 ""
-up016> /routing/bgp/instance/remove *8
+app-t3code$ tier-u-ctr.sh stop
+stopped socat (4563)
+stopped btest (4566)
+stopped http (4567)
+stopped amqtt (4619)
+stopped mqttsub (4634)
+removed /tmp/lab
+up016> /routing/bgp/instance/remove *9
 ""
-peer7> /routing/bgp/instance/remove *3
+peer7> /routing/bgp/instance/remove *1
 ""
-peer7> /ip/firewall/address-list/remove *3
+peer7> /ip/firewall/address-list/remove *1
 ""
-peer7> /ip/route/remove *80000006
+peer7> /ip/route/remove *80000004
 ""
 peer7> /radius/remove *1
 ""
 peer7> /radius/incoming/set accept="false"
 {}
-peer7> /user-manager/user/remove *3
+peer7> /user-manager/user/remove *1
 ""
-peer7> /user-manager/router/remove *3
+peer7> /user-manager/router/remove *1
 ""
 peer7> /user-manager/set enabled="false"
 {}
@@ -436,9 +445,9 @@ peer7> /ip/traffic-flow/target/remove *1
 ""
 peer7> /ip/traffic-flow/set enabled="false" interfaces="all" active-flow-timeout="30m" inactive-flow-timeout="15s"
 {}
-peer7> /system/logging/remove *7
+peer7> /system/logging/remove *5
 ""
-peer7> /system/logging/action/remove *6
+peer7> /system/logging/action/remove *4
 ""
 peer7> /tool/bandwidth-server/set authenticate="true"
 {}
@@ -448,16 +457,14 @@ peer7> /ip/dns/set allow-remote-requests="false"
 {}
 peer7> /snmp/set enabled="false"
 {}
-peer7> /user/remove *4
+app-t3code$ tier-u-ctr.sh rmfiles /tmp/lab7pw-1797547956
+removed /tmp/lab7pw-1797547956
+peer7> /user/remove *2
 ""
-up016> /user/remove *6
+up016> /user/remove *2
 ""
-app-t3code user=root$ tier-u-ctr.sh stop /tmp/lab7pw-1797546333 /tmp/tier-u-ctr-1797546333.sh
-stopped socat (4011)
-stopped btest (4014)
-stopped http (4015)
-stopped amqtt (4066)
-stopped mqttsub (4084)
-stopped trap-root (4314)
-removed /tmp/lab7pw-1797546333
-removed /tmp/tier-u-ctr-1797546333.sh
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797547956.sh
+removed /tmp/tier-u-ctr-1797547956.sh
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797547956-td.sh
+removed /tmp/tier-u-ctr-1797547956-td.sh
+teardown complete

@@ -1,7 +1,8 @@
 # RouterOS 7.25.3 x86 CHRs (up016, peer7), 2026-12-17: #7 phase 3, tier U,
 # exploratory observations that tier-u.sh does not reproduce. Each block says
 # where it came from: the first scripted run (an earlier tier-u.sh, before the
-# container output was base64-encoded), or an interactive step in the session.
+# container output was base64-encoded), an interactive step in the session, or
+# (block 8) the committed tier-u.sh run against a lab set up to make it refuse.
 # The scripted evidence is 7.25.3-x86-chr-tier-u.txt.
 
 ## 1. /container/shell replies with line breaks missing (first scripted run)
@@ -56,3 +57,88 @@ $ ls -ln /tmp/cx-1797545672521875625.sh
 -rw-rw-rw- 1 0 0 194 Dec 17 22:14 /tmp/cx-1797545672521875625.sh
 $ rm /tmp/cx-1797545672521875625.sh
 rm: cannot remove '/tmp/cx-1797545672521875625.sh': Operation not permitted
+
+## 7. /iot/mqtt: disconnect, then remove, of a broker that never connected (interactive, peer7)
+# While checking what teardown may safely replay. The broker pointed at
+# 127.0.0.1:1883 (nothing listens there) and was never connected.
+peer7> /iot/mqtt/brokers/add name=b7test address=127.0.0.1 port=1883 client-id=x
+"*4"
+peer7> /iot/mqtt/disconnect broker=b7test
+{}            (log: mqtt,warning Client not found)
+peer7> /iot/mqtt/brokers/remove [find where name=b7test]
+RouterOS dropped the reply for this command (action timed out)
+# log, verbatim:
+22:47:05 system,info item added by api:admin@10.0.2.2 (*4 = /iot mqtt brokers add address=127.0.0.1 client-id=x name=b7test port=1883)
+22:47:05 mqtt,warning Client not found
+22:47:05 mqtt,warning removing broker b7test
+22:48:05 script,error,debug (api:admin@10.0.2.2) action timed out - try again, if error continues contact MikroTik support and send a supout file (13) (/iot/mqtt/brokers/remove *0) (/iot/mqtt/brokers/remove; line 1)
+# Afterwards REST (/console/inspect, /system/resource) timed out, and the
+# native API answered /system/resource but timed out on /iot/mqtt/brokers.
+# After quickchr stop/start the broker was still there, and a plain
+#   /iot/mqtt/brokers/remove *4
+# succeeded at once. tier-u.sh journals the disconnect only after a connect
+# that succeeded.
+
+## 8. Teardown checks (scripted, the committed tier-u.sh; transcripts abridged)
+# a) A user lab7 already on peer7 (disabled, comment=preexisting): the run
+#    stops before importing there; teardown removes only what the run made.
+## lab user lab7 on both routers, password random and never printed or put in a command line
+up016> /import file-name=lab7user-1797548327.rsc
+"Script file loaded and executed successfully"
+up016> /file/remove lab7user-1797548327.rsc
+up016: user lab7 is *4
+
+ABORT: a user lab7 already exists on peer7: not touching it
+
+## teardown (undo /tmp/tier-u-up016-peer7.state, last first)
+up016> /user/remove *4
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548327.sh
+removed /tmp/tier-u-ctr-1797548327.sh
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548327-td.sh
+removed /tmp/tier-u-ctr-1797548327-td.sh
+teardown complete
+# peer7 /user afterwards: admin, lab7 (comment preexisting)
+#
+# b) A /tmp/lab in the container that the run didn't make (mkdir as node,
+#    one file "foreign"): start refuses with exit 3, the run stops, and
+#    teardown never runs stop on it.
+## container listeners
+app-t3code$ tier-u-ctr.sh start 172.31.77.2 172.18.0.1 172.18.0.2
+/tmp/lab exists: another lab's, left alone
+
+ABORT: the container has a /tmp/lab this run did not make
+
+## teardown (undo /tmp/tier-u-up016-peer7.state, last first)
+app-t3code$ tier-u-ctr.sh rmfiles /tmp/lab7pw-1797548338
+removed /tmp/lab7pw-1797548338
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548338.sh
+removed /tmp/tier-u-ctr-1797548338.sh
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548338-td.sh
+removed /tmp/tier-u-ctr-1797548338-td.sh
+teardown complete
+# afterwards, in the container: ls -ln /tmp/lab
+#   -rw-rw-rw- 1 1000 1000 10 Dec 17 22:58 foreign
+#
+# c) An entry teardown can't undo (a quickchr name that doesn't exist),
+#    between one already gone and one that works:
+$ cat <state>
+peer7 rm /ip/dns/static *FFFF
+nosuch7 set /snmp enabled="false"
+peer7 cmd /tool/sniffer/stop
+$ sh tier-u.sh teardown   (exit 1)
+## teardown (undo /tmp/tier-u-up016-peer7.state, last first)
+peer7> /tool/sniffer/stop
+{}
+nosuch7> /snmp/set enabled="false"
+{"error":"No quickchr machine named \"nosuch7\" is registered."}
+  NOT UNDONE: nosuch7 set /snmp enabled="false"
+peer7> /ip/dns/static/remove *FFFF
+{"error":"RouterOS has no such item: no such item (4) (/ip/dns/static/remove; line 1)"}
+teardown INCOMPLETE: 1 entries kept in /tmp/tier-u-up016-peer7.state; fix the cause and run 'sh tier-u.sh teardown'
+$ cat <state>
+nosuch7 set /snmp enabled="false"
+# With that line removed by hand, a second teardown: "teardown complete",
+# exit 0, and the state file is gone.
+#
+# Not exercised: the helper's hash check failing (it would need a writer
+# between the upload and the check).

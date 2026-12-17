@@ -2,12 +2,14 @@
 # Container side of #7 phase 3, tier U (user-space protocols). Runs inside
 # app-t3code through /container/shell; tier-u.sh uploads it and calls one
 # subcommand at a time, each well under RouterOS's ~60 s reply limit.
-# Everything it starts writes under /tmp/lab, records its process group in
-# /tmp/lab/pids, and is stopped by `stop`, which touches nothing else.
+# As node, everything it starts writes under /tmp/lab, records its process
+# group in /tmp/lab/pids, and is stopped by `stop` (as node), which touches
+# nothing else. Root runs only the steps that need it, on paths tier-u.sh
+# names, never on anything node could have planted in /tmp/lab.
 #
 #   tier-u-ctr.sh info
-#   tier-u-ctr.sh own-pw <file>        (as root: hand the uploaded password file to node, mode 600)
-#   tier-u-ctr.sh start <peer-link-ip> <host-app-ip> <ctr-ip>
+#   tier-u-ctr.sh mkdir-pw <dir>       (as node: a 0700 directory for the uploaded password file)
+#   tier-u-ctr.sh start <peer-link-ip> <host-app-ip> <ctr-ip>   (exit 3: /tmp/lab exists, not ours)
 #   tier-u-ctr.sh broker
 #   tier-u-ctr.sh snmp-dns <peer-link-ip>
 #   tier-u-ctr.sh radius <peer-link-ip>
@@ -16,10 +18,12 @@
 #   tier-u-ctr.sh api <target> <pw-file> <via>...
 #   tier-u-ctr.sh mqtt-pub <tag>
 #   tier-u-ctr.sh collect
-#   tier-u-ctr.sh trap-start           (run as node, then as root: binds UDP 162)
-#   tier-u-ctr.sh trap-read
-#   tier-u-ctr.sh stop [<file>...]     (as root, so it can also stop the root listener; removes the files)
-#   tier-u-ctr.sh b64 <any of the above>   (output base64-encoded)
+#   tier-u-ctr.sh trap-start           (as node: binding UDP 162 fails)
+#   tier-u-ctr.sh trap-start <dir>     (as root: a new 0700 <dir> for its files, exit 3 if it exists; stops after 30 s)
+#   tier-u-ctr.sh trap-read <dir>      (as root)
+#   tier-u-ctr.sh stop                 (as node: stops the listeners, removes /tmp/lab)
+#   tier-u-ctr.sh rmfiles <path>...    (removes the paths: as root for root's files)
+#   tier-u-ctr.sh b64 <any of the above>   (output base64-encoded, then a last line rc=<exit status>)
 L=/tmp/lab
 step() { printf '\n--- %s\n' "$*"; }
 # bg <name> <cmd...>: start detached in its own session, log to $L/<name>.log,
@@ -51,9 +55,15 @@ wait_port() { # wait_port tcp|udp <hex port> <seconds>
 }
 
 case "$1" in
-b64) # b64 <subcommand> [args]: the same, base64-encoded (tier-u.sh decodes it)
+b64) # b64 <subcommand> [args]: the same, base64-encoded, and its exit status
+	# as the last line (tier-u.sh decodes it and returns that status)
 	shift
-	sh "$0" "$@" 2>&1 | base64
+	o=$(sh "$0" "$@" 2>&1)
+	rc=$?
+	{
+		[ -n "$o" ] && printf '%s\n' "$o"
+		echo "rc=$rc"
+	} | base64
 	;;
 info)
 	step "who and what"
@@ -70,7 +80,7 @@ info)
 	bird --version 2>&1 | head -1
 	tshark --version 2>&1 | head -1
 	nfcapd -V 2>&1 | head -1
-	step "how an uploaded file lands: this script"
+	step "this script, after tier-u.sh made it root's and 0644 and checked its hash"
 	ls -ln "$0"
 	step "udpdump run directly, not through the tshark wrapper"
 	ud=$(ls /data/.local/share/t3code-tools/groups/capture/*/root/usr/lib/*/wireshark/extcap/udpdump 2>/dev/null | head -1)
@@ -79,16 +89,18 @@ info)
 	step "udpdump through the wrapper (tshark -D)"
 	tshark -D 2>&1 | grep -i udpdump
 	;;
-own-pw)
-	chown 1000:1000 "$2" && chmod 600 "$2" && ls -ln "$2" | awk '{print $1, $3, $4}'
+mkdir-pw)
+	# RouterOS writes an upload as root:root 0666 (README, finding 7); inside
+	# this directory only node and root can reach it.
+	mkdir -m 700 "$2" && ls -lnd "$2" | awk '{print $1, $3, $4}'
 	;;
 start)
 	peer=$2 host=$3 ctr=$4
-	[ -e "$L" ] && {
-		echo "$L exists: run stop first"
-		exit 1
+	mkdir "$L" 2>/dev/null || {
+		echo "$L exists: another lab's, left alone"
+		exit 3
 	}
-	mkdir -p "$L/nf"
+	mkdir "$L/nf"
 	cd "$L" || exit 1
 	echo lab7-fetch-payload >fetchme.txt
 	cat >bird.conf <<EOF
@@ -227,18 +239,23 @@ collect)
 	grep -E 'GET' http.log
 	;;
 trap-start)
+	# As root, write only into a directory created now (node owns /tmp/lab
+	# and could point a name there anywhere). The listener ends by itself.
+	d=${2:-$L}
+	if [ -n "${2:-}" ]; then mkdir -m 700 "$d" || exit 3; fi
 	step "UDP 162 listener as $(id -un)"
-	bg "trap-$(id -un)" timeout 90 socat -u UDP-RECV:162 "OPEN:$L/trap.bin,creat"
+	setsid timeout 30 socat -u UDP-RECV:162 "OPEN:$d/trap.bin,creat" </dev/null >"$d/trap-$(id -un).log" 2>&1 &
 	sleep 1
 	if port_open udp 00A2; then echo "udp 162 listening"; else
 		echo "udp 162 NOT listening"
-		cat "$L/trap-$(id -un).log"
+		cat "$d/trap-$(id -un).log"
 	fi
 	;;
 trap-read)
+	d=$2
 	step "trap datagram decoded with tshark"
-	od -Ax -tx1 -v "$L/trap.bin" | text2pcap -q -u 1000,162 - "$L/trap.pcap" 2>/dev/null
-	tshark -r "$L/trap.pcap" -T fields -e snmp.community -e snmp.name -e snmp.value.octets 2>&1
+	od -Ax -tx1 -v "$d/trap.bin" | text2pcap -q -u 1000,162 - "$d/trap.pcap" 2>/dev/null
+	tshark -r "$d/trap.pcap" -T fields -e snmp.community -e snmp.name -e snmp.value.octets 2>&1
 	;;
 stop)
 	[ -S "$L/bird.ctl" ] && birdc -s "$L/bird.ctl" down >/dev/null 2>&1
@@ -248,18 +265,18 @@ stop)
 		done <"$L/pids"
 	fi
 	sleep 1
-	if [ -f "$L/pids" ]; then
-		while read -r n p; do
-			pgrep -g "$p" >/dev/null && echo "STILL RUNNING: $n ($p)"
-		done <"$L/pids"
-	fi
-	rm -rf "$L"
+	# Anything still running keeps /tmp/lab (and its pids) for another stop.
+	if [ -f "$L/pids" ] && while read -r n p; do
+		pgrep -g "$p" >/dev/null && echo "STILL RUNNING: $n ($p)"
+	done <"$L/pids" | grep .; then exit 1; fi
+	rm -rf "$L" && echo "removed $L"
+	;;
+rmfiles)
 	shift
-	for f in "$@"; do rm -f "$f" && echo "removed $f"; done
-	rm -f "$0"
+	for f in "$@"; do rm -rf "$f" && echo "removed $f" || exit 1; done
 	;;
 *)
-	sed -n '2,23p' "$0"
+	sed -n '2,26p' "$0"
 	exit 2
 	;;
 esac
