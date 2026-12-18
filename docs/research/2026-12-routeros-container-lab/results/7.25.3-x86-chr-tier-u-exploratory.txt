@@ -2,7 +2,8 @@
 # exploratory observations that tier-u.sh does not reproduce. Each block says
 # where it came from: the first scripted run (an earlier tier-u.sh, before the
 # container output was base64-encoded), an interactive step in the session, or
-# (block 8) the committed tier-u.sh run against a lab set up to make it refuse.
+# (block 8) an earlier tier-u.sh run against a lab set up to make it refuse.
+# Block 8d and the end of block 9 come from the committed scripts.
 # The scripted evidence is 7.25.3-x86-chr-tier-u.txt.
 
 ## 1. /container/shell replies with line breaks missing (first scripted run)
@@ -79,7 +80,7 @@ RouterOS dropped the reply for this command (action timed out)
 # succeeded at once. tier-u.sh journals the disconnect only after a connect
 # that succeeded.
 
-## 8. Teardown checks (scripted, the committed tier-u.sh; transcripts abridged)
+## 8. Teardown checks (scripted; a-c with the tier-u.sh of 3b62fed, d with the committed one; abridged)
 # a) A user lab7 already on peer7 (disabled, comment=preexisting): the run
 #    stops before importing there; teardown removes only what the run made.
 ## lab user lab7 on both routers, password random and never printed or put in a command line
@@ -142,3 +143,66 @@ nosuch7 set /snmp enabled="false"
 #
 # Not exercised: the helper's hash check failing (it would need a writer
 # between the upload and the check).
+#
+# d) A run cut off by a host reboot (lab host and both CHRs went down during
+#    the container tests). The state file survived in ~/.local/state/tier-u;
+#    after starting the CHRs again, `sh tier-u.sh teardown` replayed it. The
+#    container's /tmp is on its disk, so the run's directories were still
+#    there and carried the run's tag; its listeners were gone with the reboot.
+## teardown (undo /home/amm0bot/.local/state/tier-u/up016-peer7.state, last first)
+up016> /routing/bgp/connection/remove *1
+peer7> /routing/bgp/connection/remove *1
+app-t3code$ tier-u-ctr.sh stop 179755983653377
+removed /tmp/lab
+up016> /routing/bgp/instance/remove *1
+peer7> /routing/bgp/instance/remove *1
+peer7> /ip/firewall/address-list/remove *1
+peer7> /ip/route/remove *80000004
+peer7> /radius/remove *1
+peer7> /radius/incoming/set accept="false"
+peer7> /user-manager/user/remove *1
+peer7> /user-manager/router/remove *1
+peer7> /user-manager/set enabled="false"
+peer7> /tool/sniffer/set streaming-enabled="false" streaming-server="0.0.0.0:37008" filter-interface="" filter-ip-protocol=""
+peer7> /ip/traffic-flow/target/remove *1
+peer7> /ip/traffic-flow/set enabled="false" interfaces="all" active-flow-timeout="30m" inactive-flow-timeout="15s"
+peer7> /system/logging/remove *5
+peer7> /system/logging/action/remove *4
+peer7> /tool/bandwidth-server/set authenticate="true"
+peer7> /ip/dns/static/remove *1
+peer7> /ip/dns/set allow-remote-requests="false"
+peer7> /snmp/set enabled="false"
+app-t3code$ tier-u-ctr.sh rm-owned 179755983653377 /tmp/lab7pw-179755983653377
+removed /tmp/lab7pw-179755983653377
+peer7> /user/remove *2
+peer7> /file/remove [find where name="lab7user-179755983653377.rsc"]
+up016> /user/remove *2
+up016> /file/remove [find where name="lab7user-179755983653377.rsc"]
+app-t3code user=root$ tier-u-ctr.sh rm-owned 179755983653377 /tmp/tier-u-up-179755983653377.sh /tmp/tier-u-179755983653377
+absent: /tmp/tier-u-up-179755983653377.sh
+removed /tmp/tier-u-179755983653377
+app-t3code user=root$ tier-u-ctr.sh rm-owned 179762630059734-td /tmp/tier-u-up-179762630059734-td.sh /tmp/tier-u-179762630059734-td
+absent: /tmp/tier-u-up-179762630059734-td.sh
+removed /tmp/tier-u-179762630059734-td
+teardown complete
+# exit 0
+
+## 9. RouterOS details from earlier scripted runs (an earlier tier-u.sh; excerpts)
+# Run 4: a log action name with a hyphen.
+peer7> /system/logging/action/add name=lab7-1797545462 target=remote remote=172.18.0.2 remote-port=5514
+{"error":"RouterOS command failed: action name can contain only letters and numbers"}
+# Run 5: teardown removed the broker without disconnecting it first.
+peer7> /iot/mqtt/brokers/remove *5
+{"error":"RouterOS command failed: Broker is connected (/iot/mqtt/brokers/remove; line 1)"}
+# Run 3: the recv list still held the rows of runs 1 and 2, whose brokers
+# teardown had removed (messages were not yet tagged with the run).
+peer7> print /iot/mqtt/subscriptions/recv
+{"topic":"lab7/down","data":"hello-from-container"}
+{"topic":"lab7/down","data":"hello-from-container"}
+{"topic":"lab7/down","data":"hello-from-container"}
+# After run 10 (the committed scripts) and its teardown, with no broker left:
+peer7> /console/inspect request=child path=iot,mqtt,subscriptions,recv   (commands only)
+["clear","find","get","print"]
+peer7> print /iot/mqtt/subscriptions/recv   (data only)
+["hello-from-container-17976263152398"]
+peer7> /iot/mqtt/subscriptions/recv/clear   (by hand; that was the only row)

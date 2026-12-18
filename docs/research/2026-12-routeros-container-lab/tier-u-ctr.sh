@@ -4,12 +4,15 @@
 # subcommand at a time, each well under RouterOS's ~60 s reply limit.
 # As node, everything it starts writes under /tmp/lab, records its process
 # group in /tmp/lab/pids, and is stopped by `stop` (as node), which touches
-# nothing else. Root runs only the steps that need it, on paths tier-u.sh
-# names, never on anything node could have planted in /tmp/lab.
+# nothing else. Root runs only the steps that need it (tier-u.sh starts it
+# with a clean environment and a system PATH), on paths tier-u.sh names,
+# never on anything node could have planted. Every directory a run makes
+# holds a .owner file with the run's tag; stop and rm-owned act only on a
+# directory whose .owner matches, and leave anything else alone.
 #
 #   tier-u-ctr.sh info
-#   tier-u-ctr.sh mkdir-pw <dir>       (as node: a 0700 directory for the uploaded password file)
-#   tier-u-ctr.sh start <peer-link-ip> <host-app-ip> <ctr-ip>   (exit 3: /tmp/lab exists, not ours)
+#   tier-u-ctr.sh mkdir-pw <tag> <dir> (as node: a 0700 directory for the uploaded password file)
+#   tier-u-ctr.sh start <tag> <peer-link-ip> <host-app-ip> <ctr-ip>   (exit 3: /tmp/lab exists)
 #   tier-u-ctr.sh broker
 #   tier-u-ctr.sh snmp-dns <peer-link-ip>
 #   tier-u-ctr.sh radius <peer-link-ip>
@@ -19,10 +22,11 @@
 #   tier-u-ctr.sh mqtt-pub <tag>
 #   tier-u-ctr.sh collect
 #   tier-u-ctr.sh trap-start           (as node: binding UDP 162 fails)
-#   tier-u-ctr.sh trap-start <dir>     (as root: a new 0700 <dir> for its files, exit 3 if it exists; stops after 30 s)
-#   tier-u-ctr.sh trap-read <dir>      (as root)
-#   tier-u-ctr.sh stop                 (as node: stops the listeners, removes /tmp/lab)
-#   tier-u-ctr.sh rmfiles <path>...    (removes the paths: as root for root's files)
+#   tier-u-ctr.sh trap-start <tag> <dir>   (as root: a new 0755 <dir> for its files, exit 3 if it
+#                                       exists; the listener stops after 30 s)
+#   tier-u-ctr.sh trap-read <dir>      (as node: decodes into /tmp/lab)
+#   tier-u-ctr.sh stop <tag>           (as node: stops the listeners, removes /tmp/lab)
+#   tier-u-ctr.sh rm-owned <tag> <path>... (removes each path if this run made it, see below)
 #   tier-u-ctr.sh b64 <any of the above>   (output base64-encoded, then a last line rc=<exit status>)
 L=/tmp/lab
 step() { printf '\n--- %s\n' "$*"; }
@@ -80,8 +84,8 @@ info)
 	bird --version 2>&1 | head -1
 	tshark --version 2>&1 | head -1
 	nfcapd -V 2>&1 | head -1
-	step "this script, after tier-u.sh made it root's and 0644 and checked its hash"
-	ls -ln "$0"
+	step "this script: root's copy, in a directory root made, hash checked by tier-u.sh"
+	ls -lnd "$(dirname "$0")" "$0"
 	step "udpdump run directly, not through the tshark wrapper"
 	ud=$(ls /data/.local/share/t3code-tools/groups/capture/*/root/usr/lib/*/wireshark/extcap/udpdump 2>/dev/null | head -1)
 	echo "$ud" | sed 's|groups/capture/[^/]*/|groups/capture/<id>/|'
@@ -92,14 +96,15 @@ info)
 mkdir-pw)
 	# RouterOS writes an upload as root:root 0666 (README, finding 7); inside
 	# this directory only node and root can reach it.
-	mkdir -m 700 "$2" && ls -lnd "$2" | awk '{print $1, $3, $4}'
+	mkdir -m 700 "$3" && echo "$2" >"$3/.owner" && ls -lnd "$3" | awk '{print $1, $3, $4}'
 	;;
 start)
-	peer=$2 host=$3 ctr=$4
+	tag=$2 peer=$3 host=$4 ctr=$5
 	mkdir "$L" 2>/dev/null || {
 		echo "$L exists: another lab's, left alone"
 		exit 3
 	}
+	echo "$tag" >"$L/.owner"
 	mkdir "$L/nf"
 	cd "$L" || exit 1
 	echo lab7-fetch-payload >fetchme.txt
@@ -240,9 +245,14 @@ collect)
 	;;
 trap-start)
 	# As root, write only into a directory created now (node owns /tmp/lab
-	# and could point a name there anywhere). The listener ends by itself.
-	d=${2:-$L}
-	if [ -n "${2:-}" ]; then mkdir -m 700 "$d" || exit 3; fi
+	# and could point a name there anywhere). node may read it, not write
+	# into it. The listener ends by itself.
+	d=$L
+	if [ -n "${3:-}" ]; then
+		d=$3
+		mkdir -m 755 "$d" || exit 3
+		echo "$2" >"$d/.owner"
+	fi
 	step "UDP 162 listener as $(id -un)"
 	setsid timeout 30 socat -u UDP-RECV:162 "OPEN:$d/trap.bin,creat" </dev/null >"$d/trap-$(id -un).log" 2>&1 &
 	sleep 1
@@ -252,12 +262,20 @@ trap-start)
 	fi
 	;;
 trap-read)
-	d=$2
-	step "trap datagram decoded with tshark"
-	od -Ax -tx1 -v "$d/trap.bin" | text2pcap -q -u 1000,162 - "$d/trap.pcap" 2>/dev/null
-	tshark -r "$d/trap.pcap" -T fields -e snmp.community -e snmp.name -e snmp.value.octets 2>&1
+	# as node: root's listener only received; the payload tools decode here
+	step "trap datagram decoded with tshark (as $(id -un))"
+	od -Ax -tx1 -v "$2/trap.bin" | text2pcap -q -u 1000,162 - "$L/trap.pcap" 2>/dev/null
+	tshark -r "$L/trap.pcap" -T fields -e snmp.community -e snmp.name -e snmp.value.octets 2>&1
 	;;
 stop)
+	[ -e "$L" ] || {
+		echo "no $L"
+		exit 0
+	}
+	[ "$(cat "$L/.owner" 2>/dev/null)" = "$2" ] || {
+		echo "$L is not this run's ($2): left alone"
+		exit 0
+	}
 	[ -S "$L/bird.ctl" ] && birdc -s "$L/bird.ctl" down >/dev/null 2>&1
 	if [ -f "$L/pids" ]; then
 		while read -r n p; do
@@ -269,14 +287,33 @@ stop)
 	if [ -f "$L/pids" ] && while read -r n p; do
 		pgrep -g "$p" >/dev/null && echo "STILL RUNNING: $n ($p)"
 	done <"$L/pids" | grep .; then exit 1; fi
+	sleep 1
+	if birdc -s "$L/bird.ctl" show status >/dev/null 2>&1; then
+		echo "STILL RUNNING: bird"
+		exit 1
+	fi
 	rm -rf "$L" && echo "removed $L"
 	;;
-rmfiles)
-	shift
-	for f in "$@"; do rm -rf "$f" && echo "removed $f" || exit 1; done
+rm-owned)
+	# rm-owned <tag> <path>...: a directory goes if its .owner is <tag>; a
+	# plain file (the raw upload) if its name contains <tag>. Anything else,
+	# symlinks included, is left alone. Exit 1 only if a removal fails.
+	tag=$2
+	shift 2
+	for f in "$@"; do
+		if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+			echo "absent: $f"
+		elif [ -d "$f" ] && [ ! -L "$f" ] && [ "$(cat "$f/.owner" 2>/dev/null)" = "$tag" ]; then
+			rm -rf "$f" && echo "removed $f" || exit 1
+		elif [ -f "$f" ] && [ ! -L "$f" ] && case ${f##*/} in *"$tag"*) true ;; *) false ;; esac; then
+			rm -f "$f" && echo "removed $f" || exit 1
+		else
+			echo "not this run's ($tag): left alone: $f"
+		fi
+	done
 	;;
 *)
-	sed -n '2,26p' "$0"
+	sed -n '2,30p' "$0"
 	exit 2
 	;;
 esac

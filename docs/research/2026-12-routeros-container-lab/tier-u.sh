@@ -11,11 +11,13 @@
 # app network, and the user-manager and iot packages on the peer.
 #
 # `run` records every item it adds (by RouterOS id), every setting it
-# changes (with its value before), every file it puts in the container and
-# the container lab once it owns it, in $STATE, and undoes exactly those at
-# the end, also on an error or an interrupt. Teardown keeps the entries it
-# could not undo in $STATE (and fails); `teardown` replays them. Setup steps
-# the tests depend on stop the run.
+# changes (with its value before) and every file or directory it puts on a
+# router or in the container, in $STATE (in a private directory), and undoes
+# exactly those at the end, also on an error or an interrupt. Container
+# directories carry the run's tag in a .owner file and are removed only if
+# it matches. Teardown keeps the entries it could not undo in $STATE (and
+# fails); `teardown` replays them. Setup steps the tests depend on stop the
+# run.
 #
 # QC, if set, is the quickchr command (e.g. "bun .../quickchr/src/cli/index.ts").
 # With it the NAT test also captures the peer's link NIC, which needs that NIC
@@ -31,10 +33,13 @@ H_IP=${H_IP:-172.18.0.1}   # host, on the app bridge
 C_IP=${C_IP:-172.18.0.2}   # container
 H_LINK=${H_LINK:-172.31.77.1} # host, on the link: what the peer sees after the app's masquerade
 QC=${QC:-}
-STATE=${STATE:-${TMPDIR:-/tmp}/tier-u-$H-$P.state}
+SD=${XDG_STATE_HOME:-$HOME/.local/state}/tier-u
+STATE=$SD/$H-$P.state
 here=$(cd "$(dirname "$0")" && pwd)
-tag=$(date +%s)
+# digits only (RouterOS log action names), and not guessable from the clock
+tag=$(date +%s)$(od -An -N2 -tu2 /dev/urandom | tr -dc 0-9)
 out=$(mktemp)
+sec="" # local directory for the lab password and its .rsc, made by `run`
 
 say() { printf '\n## %s\n' "$*"; }
 die() {
@@ -47,6 +52,7 @@ ex() { centrs execute --quickchr "$1" --yes --timeout 60s "$2" --json </dev/null
 retr() { centrs retrieve --quickchr "$1" "$2" --format json </dev/null >"$out" 2>&1; }
 show() { jq -c 'if .ok then (.data | if type=="object" and has("ret") then .ret else . end) else {error: .error.summary} end' "$out"; }
 ok() { [ "$(jq -r .ok "$out" 2>/dev/null)" = true ]; }
+jr() { echo "$*" >>"$STATE" || die "could not write $STATE"; } # journal one entry
 # ros <router> <command>: print the command and a compact result
 ros() {
 	printf '%s> %s\n' "$1" "$2"
@@ -81,7 +87,7 @@ add() {
 		id=$(jq -r --arg k "$k" --arg v "$v" '[.data[]? | select(.[$k]==$v) | .".id"] | last // empty' "$out")
 	fi
 	case "$id" in
-	\**) echo "$1 rm $2 $id" >>"$STATE" ;;
+	\**) jr "$1 rm $2 $id" ;;
 	*) die "no id from $2/add on $1" ;;
 	esac
 }
@@ -94,63 +100,82 @@ setting() {
 	# A key RouterOS doesn't print is empty: restore it as "".
 	before=$(jq -r --arg k "$keys" '.data as $d | [$k | split(" ")[] | select(. != "") |
 		"\(.)=\"\($d[.] // "")\""] | join(" ")' "$out")
-	echo "$1 set $2 $before" >>"$STATE"
+	jr "$1 set $2 $before"
 	ros "$1" "$2/set $3"
 	ok || die "$2/set failed on $1"
 }
 # ctr [root] <subcommand> [args]: tier-u-ctr.sh in the container; returns
-# its exit status. Its output comes back base64-encoded, the status as the
-# last line: some /container/shell replies arrived with line breaks missing
-# (README, finding 9), and base64 doesn't care.
+# its exit status, or 254 for a reply that doesn't decode and 255 for no
+# reply. Its output comes back base64-encoded, the status as the last line:
+# some /container/shell replies arrived with line breaks missing (README,
+# finding 9), and base64 doesn't care. Root gets a clean environment with a
+# system PATH: the image's PATH puts directories node can write first.
 ctr() {
-	u=""
+	u="" run="sh -l"
 	if [ "$1" = root ]; then
-		u=" user=root"
+		u=" user=root" run="/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root /bin/sh"
 		shift
 	fi
 	printf '%s%s$ tier-u-ctr.sh %s\n' "$CTR" "$u" "$*"
 	centrs execute --quickchr "$H" --yes --timeout 65s \
-		"/container/shell $CTR$u cmd=\"sh -l /tmp/tier-u-ctr-$tag.sh b64 $*\"" --json </dev/null >"$out.b64" 2>&1
-	if [ "$(jq -r .ok "$out.b64" 2>/dev/null)" = true ]; then
-		jq -r .data.ret "$out.b64" | tr -d '\r\n ' | base64 -d >"$out.txt"
-		rc=$(sed -n '$s/^rc=\([0-9]*\)$/\1/p' "$out.txt")
-		if [ -n "$rc" ]; then sed '$d' "$out.txt"; else cat "$out.txt"; fi
-		return "${rc:-1}"
+		"/container/shell $CTR$u cmd=\"$run /tmp/tier-u-$tag/tier-u-ctr.sh b64 $*\"" --json </dev/null >"$out.b64" 2>&1
+	if [ "$(jq -r .ok "$out.b64" 2>/dev/null)" != true ]; then
+		jq -r '"ERROR: " + (.error.summary // "no JSON reply")' "$out.b64" 2>/dev/null || cat "$out.b64"
+		return 255
 	fi
-	jq -r '"ERROR: " + (.error.summary // "no JSON reply")' "$out.b64" 2>/dev/null || cat "$out.b64"
-	return 255
+	jq -r .data.ret "$out.b64" | tr -d '\r\n ' | base64 -d >"$out.txt" 2>/dev/null || {
+		cat "$out.txt"
+		echo "ERROR: the reply is not valid base64"
+		return 254
+	}
+	rc=$(sed -n '$s/^rc=\([0-9]\{1,3\}\)$/\1/p' "$out.txt")
+	if [ -z "$rc" ] || [ "$rc" -gt 255 ]; then
+		cat "$out.txt"
+		echo "ERROR: the reply has no exit status"
+		return 254
+	fi
+	sed '$d' "$out.txt"
+	return "$rc"
 }
-# upload_ctr <journal>: put tier-u-ctr.sh in the container's /tmp under a new
-# name (RouterOS /file can't overwrite there), record it in <journal> for
-# removal, then make it root's and 0644 and check its hash before anything
-# runs it: an upload lands root:root 0666 (README, finding 7), so node could
-# have changed it, and part of it runs as root.
+# upload_ctr <journal>: put tier-u-ctr.sh in the container where root can
+# trust it. The upload lands as a 0666 file in /tmp (README, finding 7), so
+# root copies it into a directory it makes now (0755, with the run's tag in
+# .owner), removes the upload, and prints the copy's hash, which must match
+# the local file before anything runs it. Journalled before it exists.
 upload_ctr() {
-	f=/tmp/tier-u-ctr-$tag.sh
-	centrs transfer --quickchr "$H" upload "$here/tier-u-ctr.sh" "$DROP/${f#/tmp/}" </dev/null >/dev/null 2>&1 || return 1
-	echo "$H ctrfile root $f" >>"$1"
+	up=/tmp/tier-u-up-$tag.sh hd=/tmp/tier-u-$tag
+	echo "$H ctrrm root $tag $up $hd" >>"$1" || return 1
+	centrs transfer --quickchr "$H" upload "$here/tier-u-ctr.sh" "$DROP/${up#/tmp/}" </dev/null >/dev/null 2>&1 || return 1
 	want=$(sha256sum <"$here/tier-u-ctr.sh" | cut -d' ' -f1)
 	centrs execute --quickchr "$H" --yes --timeout 65s \
-		"/container/shell $CTR user=root cmd=\"test ! -L $f && chown 0:0 $f && chmod 644 $f && sha256sum $f\"" \
+		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd && /usr/bin/cp -P $up $hd/tier-u-ctr.sh && /usr/bin/test ! -L $hd/tier-u-ctr.sh && echo $tag > $hd/.owner && /usr/bin/sha256sum $hd/tier-u-ctr.sh; /usr/bin/rm -f $up\"" \
 		--json </dev/null >"$out" 2>&1
 	got=$(jq -r '.data.ret // empty' "$out" 2>/dev/null | cut -d' ' -f1)
 	[ "$got" = "$want" ] || {
-		echo "$f: sha256 '$got', expected $want: not running it"
+		echo "$hd/tier-u-ctr.sh: sha256 '$got', expected $want: not running it"
 		return 1
 	}
 }
-
 # undo <router> <kind> <rest>: undo one journal entry; non-zero if it is
 # still in place. Container entries need a helper: teardown uploads its own.
 undo() {
 	case "$2" in
-	ctrlab) helper && ctr stop ;;
-	ctrfile) # rest: <user> <path>
+	ctrlab) # rest: <tag>
+		helper && ctr stop "$3" ;;
+	ctrrm) # rest: <user> <tag> <path>...
 		helper || return 1
-		if [ "${3%% *}" = root ]; then ctr root rmfiles "${3#* }"; else ctr rmfiles "${3#* }"; fi ;;
+		if [ "${3%% *}" = root ]; then ctr root rm-owned ${3#* }; else ctr rm-owned ${3#* }; fi ;;
 	capoff) # rest: <nic>
 		echo "quickchr set $1 --capture $3=off"
 		[ -n "$QC" ] && $QC set "$1" --capture "$3=off" ;;
+	mqttoff) # rest: <broker>; disconnect only a connected broker (README, finding 8)
+		retr "$1" /iot/mqtt/brokers
+		ok || return 1
+		c=$(jq -r --arg n "$3" '.data[]? | select(.name==$n) | .connected' "$out")
+		echo "$1: broker $3 connected=${c:-absent}"
+		[ "$c" = true ] || return 0
+		ros "$1" "/iot/mqtt/disconnect broker=$3"
+		ok ;;
 	rm) # rest: <menu> <id>; an item already gone counts as removed
 		ros "$1" "${3% *}/remove ${3##* }"
 		ok || jq -e '.error.summary // "" | test("no such item")' "$out" >/dev/null ;;
@@ -182,34 +207,45 @@ helper() { # a fresh, checked copy under a new name, once: the run's may be gone
 
 teardown() {
 	trap - EXIT INT TERM
+	[ -n "$sec" ] && rm -rf "$sec"
 	[ -f "$STATE" ] || {
 		echo "no state file $STATE: nothing to undo"
 		return 0
 	}
 	say "teardown (undo $STATE, last first)"
-	: >"$STATE.left"
-	: >"$STATE.td"
-	helper=""
-	sed '1!G;h;$!d' "$STATE" | {
-		while read -r r kind rest; do
-			undo "$r" "$kind" "$rest" </dev/null || {
-				echo "  NOT UNDONE: $r $kind $rest"
-				echo "$r $kind $rest" >>"$STATE.left"
-			}
-		done
-		# teardown's own helper copy goes last, by itself
-		if [ "$helper" = up ] && ctr root rmfiles "/tmp/tier-u-ctr-$tag.sh"; then :; else
-			cat "$STATE.td" >>"$STATE.left"
-		fi
-	}
-	rm -f "$STATE.td" "$out" "$out.b64" "$out.txt"
-	if [ -s "$STATE.left" ]; then
-		sed '1!G;h;$!d' "$STATE.left" >"$STATE"
-		rm -f "$STATE.left"
-		echo "teardown INCOMPLETE: $(wc -l <"$STATE") entries kept in $STATE; fix the cause and run 'sh tier-u.sh teardown'"
+	rev=$STATE.rev left=$STATE.left td=$STATE.td
+	if ! sed '1!G;h;$!d' "$STATE" >"$rev" || ! : >"$left" || ! : >"$td"; then
+		echo "teardown FAILED: could not read $STATE or write beside it; nothing undone"
 		return 1
 	fi
-	rm -f "$STATE" "$STATE.left"
+	helper="" bad=0
+	while read -r r kind rest; do
+		undo "$r" "$kind" "$rest" </dev/null && continue
+		echo "  NOT UNDONE: $r $kind $rest"
+		echo "$r $kind $rest" >>"$left" || bad=1
+	done <"$rev"
+	# teardown's own helper copy goes last, by itself
+	if [ "$helper" = up ]; then
+		ctr root rm-owned "$tag" "/tmp/tier-u-up-$tag.sh" "/tmp/tier-u-$tag" || cat "$td" >>"$left" || bad=1
+	elif [ -s "$td" ]; then
+		cat "$td" >>"$left" || bad=1
+	fi
+	rm -f "$out" "$out.b64" "$out.txt"
+	if [ "$bad" = 1 ]; then
+		echo "teardown INCOMPLETE: could not record what is left; $STATE is unchanged (some of it is undone)"
+		rm -f "$rev" "$td"
+		return 1
+	fi
+	if [ -s "$left" ]; then
+		if sed '1!G;h;$!d' "$left" >"$STATE.new" && mv "$STATE.new" "$STATE"; then
+			rm -f "$rev" "$left" "$td"
+			echo "teardown INCOMPLETE: $(wc -l <"$STATE") entries kept in $STATE; fix the cause and run 'sh tier-u.sh teardown'"
+		else
+			echo "teardown INCOMPLETE: could not rewrite $STATE; what is left is in $left"
+		fi
+		return 1
+	fi
+	rm -f "$STATE" "$rev" "$left" "$td"
 	echo "teardown complete"
 }
 
@@ -220,13 +256,15 @@ teardown)
 	;;
 run) ;;
 *)
-	sed -n '2,23p' "$0"
+	sed -n '2,25p' "$0"
 	exit 2
 	;;
 esac
 
-[ -f "$STATE" ] && die "$STATE exists: a previous run did not clean up; run 'sh tier-u.sh teardown' first"
-: >"$STATE"
+mkdir -p -m 700 "$SD" || die "could not create $SD"
+[ -O "$SD" ] && [ ! -L "$SD" ] || die "$SD is not a directory of mine"
+(set -C && : >"$STATE") 2>/dev/null || die "$STATE exists: a previous run did not clean up; run 'sh tier-u.sh teardown' first"
+sec=$(mktemp -d) || die "mktemp failed"
 trap teardown EXIT
 trap 'exit 130' INT TERM
 
@@ -239,9 +277,9 @@ upload_ctr "$STATE" || die "tier-u-ctr.sh: upload or check failed"
 ctr info
 
 say "lab user lab7 on both routers, password random and never printed or put in a command line"
-pwf=$(mktemp)
-rsc=$(mktemp)
-chmod 600 "$pwf" "$rsc"
+pwf=$sec/pw
+rsc=$sec/rsc
+(umask 077 && : >"$pwf" && : >"$rsc") || die "could not create files in $sec"
 head -c 18 /dev/urandom | base64 | tr -d '/+=' >"$pwf"
 printf '/user/add name=lab7 group=full comment=lab7 password="%s"\n' "$(cat "$pwf")" >"$rsc"
 for r in "$H" "$P"; do
@@ -249,21 +287,23 @@ for r in "$H" "$P"; do
 	retr "$r" /user
 	ok || die "could not read /user on $r"
 	jq -e '.data[]? | select(.name=="lab7")' "$out" >/dev/null && die "a user lab7 already exists on $r: not touching it"
+	jr "$r cmd /file/remove [find where name=\"lab7user-$tag.rsc\"]"
 	centrs transfer --quickchr "$r" upload "$rsc" "lab7user-$tag.rsc" </dev/null >/dev/null 2>&1 || die "rsc upload to $r failed"
 	ros "$r" "/import file-name=lab7user-$tag.rsc"
 	ros "$r" "/file/remove lab7user-$tag.rsc"
+	ok || die "could not remove lab7user-$tag.rsc on $r"
 	retr "$r" /user
 	id=$(jq -r '.data[]? | select(.name=="lab7") | .".id"' "$out")
 	[ -n "$id" ] || die "lab7 user missing on $r"
-	echo "$r rm /user $id" >>"$STATE"
+	jr "$r rm /user $id"
 	echo "$r: user lab7 is $id"
 done
 rm -f "$rsc"
 # In the container the password goes into a new directory only node (and
 # root) can enter: the upload itself lands 0666.
 pwd7=/tmp/lab7pw-$tag
-ctr mkdir-pw "$pwd7" || die "could not create $pwd7"
-echo "$H ctrfile node $pwd7" >>"$STATE"
+jr "$H ctrrm node $tag $pwd7"
+ctr mkdir-pw "$tag" "$pwd7" || die "could not create $pwd7"
 centrs transfer --quickchr "$H" upload "$pwf" "$DROP/lab7pw-$tag/pw" </dev/null >/dev/null 2>&1 || die "password upload failed"
 rm -f "$pwf"
 
@@ -276,6 +316,8 @@ add "$P" /system/logging/action "name=lab7x$tag target=remote remote=$C_IP remot
 add "$P" /system/logging "topics=info action=lab7x$tag"
 setting "$P" /ip/traffic-flow 'enabled=yes interfaces=ether2 active-flow-timeout=10s inactive-flow-timeout=10s'
 add "$P" /ip/traffic-flow/target "dst-address=$C_IP port=9995 version=9"
+retr "$P" /tool/sniffer
+[ "$(jq -r .data.running "$out")" = false ] || die "the sniffer on $P is in use (running is not false): not taking it over"
 setting "$P" /tool/sniffer "streaming-enabled=yes streaming-server=$C_IP:37008 filter-interface=ether2 filter-ip-protocol=icmp"
 setting "$P" /user-manager 'enabled=yes'
 add "$P" /user-manager/router "name=lab7-$tag address=$H_LINK shared-secret=lab7secret"
@@ -288,13 +330,12 @@ add "$P" /routing/bgp/instance "name=i7-$tag as=65002 router-id=$P_IP"
 add "$H" /routing/bgp/instance "name=i16-$tag as=65016 router-id=$H_IP"
 
 say "container listeners"
-ctr start "$P_IP" "$H_IP" "$C_IP"
+jr "$H ctrlab $tag" # stop acts only on a /tmp/lab whose .owner is this tag
+ctr start "$tag" "$P_IP" "$H_IP" "$C_IP"
 case $? in
+0) ;;
 3) die "the container has a /tmp/lab this run did not make" ;;
-0) echo "$H ctrlab" >>"$STATE" ;;
-*)
-	echo "$H ctrlab" >>"$STATE" # it may have got far enough to start something
-	die "container start failed" ;;
+*) die "container start failed" ;;
 esac
 ctr broker
 
@@ -327,17 +368,17 @@ done
 
 say "RouterOS as sender: syslog, TZSP, NetFlow (from traffic on the link), MQTT, fetch"
 ros "$P" "/log/info \"lab7-syslog-1-$tag\""
-echo "$P cmd /tool/sniffer/stop" >>"$STATE"
 ros "$P" '/tool/sniffer/start'
+ok && jr "$P cmd /tool/sniffer/stop"
 ros_last "$H" "/ping $P_IP count=4"
 ros_last "$P" "/ping $C_IP count=3"
 ros "$P" '/tool/sniffer/stop'
 add "$P" /iot/mqtt/brokers "name=b7-$tag address=$C_IP port=1883 client-id=peer7"
+# A connected broker can't be removed, so teardown disconnects it first, but
+# only if it reports connected: a disconnect of a broker that never
+# connected, then its removal, hung the iot package (README, finding 8).
+jr "$P mqttoff b7-$tag"
 ros "$P" "/iot/mqtt/connect broker=b7-$tag"
-# A connected broker can't be removed, so teardown disconnects it first;
-# but only after a connect: a disconnect of a broker that never connected,
-# then its removal, hung the iot package (README, finding 8).
-ok && echo "$P cmd /iot/mqtt/disconnect broker=b7-$tag" >>"$STATE"
 sleep 3
 ros "$P" "/iot/mqtt/publish broker=b7-$tag topic=lab7/up message=hello-from-peer7-$tag"
 ros "$P" "/iot/mqtt/subscribe broker=b7-$tag topic=lab7/down"
@@ -349,18 +390,18 @@ sleep 1
 get "$P" /file "select(.name==\"lab7-fetch-$tag.txt\") | {name, contents}"
 retr "$P" /file
 id=$(jq -r --arg n "lab7-fetch-$tag.txt" '.data[]? | select(.name==$n) | .".id"' "$out")
-[ -n "$id" ] && echo "$P rm /file $id" >>"$STATE"
+[ -n "$id" ] && jr "$P rm /file $id"
 ros "$P" "/log/info \"lab7-syslog-2-$tag\""
 
 say "SNMP trap: RouterOS sends to UDP 162 (/snmp has no trap port)"
 ctr trap-start
-ctr root trap-start "/tmp/lab7trap-$tag"
+jr "$H ctrrm root $tag /tmp/lab7trap-$tag"
+ctr root trap-start "$tag" "/tmp/lab7trap-$tag"
 [ $? = 3 ] && die "/tmp/lab7trap-$tag exists: not this run's"
-echo "$H ctrfile root /tmp/lab7trap-$tag" >>"$STATE"
 setting "$P" /snmp "trap-target=$C_IP trap-version=2 trap-community=public"
 ros "$P" '/snmp/send-trap oid=1.3.6.1.4.1.14988.77 type=string value=lab7-trap'
 sleep 2
-ctr root trap-read "/tmp/lab7trap-$tag"
+ctr trap-read "/tmp/lab7trap-$tag"
 
 say "BGP state on the routers"
 sleep 5
@@ -377,7 +418,7 @@ say "the app's masquerade and a container-originated flow back to the peer (btes
 pcap=""
 if [ -n "$QC" ]; then
 	since=$(date +%s)
-	echo "$P capoff ether2" >>"$STATE"
+	jr "$P capoff ether2"
 	pcap=$($QC set "$P" --capture ether2=on 2>&1 | grep -o '/[^ ]*\.pcap' | head -1)
 	echo "capturing $P ether2 (the pcap holds every window since $P started: only packets from now are summarised)"
 fi

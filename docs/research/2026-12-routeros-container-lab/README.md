@@ -407,30 +407,47 @@ there one subcommand at a time (listeners, clients, collection). Each call
 is sized to stay well under RouterOS's 60 s reply limit. How it keeps the
 lab clean:
 
-- It records in a state file what it adds and changes: each RouterOS item
-  by id, each setting with the value before, each file it puts in the
-  container, and the container lab once `start` has made it. At the end it
-  undoes exactly those, last first, and it does the same on an error or an
-  interrupt. An entry it can't undo stays in the state file, and teardown
-  fails; `sh tier-u.sh teardown` replays what is left. Setup steps the
-  tests depend on stop the run.
+- It records in a state file what it adds and changes, before or as it
+  makes each one: each RouterOS item by id, each setting with the value
+  before, each file it uploads to a router, and each directory it makes
+  in the container. At the end it undoes exactly those, last first, and
+  it does the same on an error or an interrupt. An entry it can't undo
+  stays in the state file, and teardown fails; `sh tier-u.sh teardown`
+  replays what is left. The state file lives in a private directory
+  (`~/.local/state/tier-u`, mode 0700) and is created only if absent.
+  Setup steps the tests depend on stop the run.
 - It claims only what it made. It stops if a user `lab7` already exists
-  on either router, or if the container already has a `/tmp/lab` (`start`
-  exits 3 and the lab is never recorded). The exploratory file shows both
-  refusals and a teardown that stops short (block 8).
+  on either router, if the container already has a `/tmp/lab`, or if the
+  peer's sniffer is running. Every container directory it makes holds a
+  `.owner` file with the run's tag (a timestamp plus random digits), and
+  teardown stops or removes a directory only if that tag matches, so an
+  unclear reply can't hand it someone else's. The exploratory file shows
+  the refusals, a teardown that stops short, and a run cut off by a host
+  reboot and then undone from its state file (block 8).
 - In the container, every listener runs as `node` in its own process group
-  under `/tmp/lab`, and `stop`, also as `node`, signals only those groups.
-  Root runs only what needs it, on paths the host names: making the helper
-  script root's, the SNMP trap listener (in a new 0700 directory, and it
-  exits after 30 s) and removing root's files.
+  under `/tmp/lab`, and `stop`, also as `node`, signals only those groups
+  and checks BIRD has exited. Root runs only what needs it, on paths the
+  host names, with a clean environment and a system `PATH` (the image's
+  `PATH` puts directories `node` can write first): copying in the helper
+  script, the SNMP trap listener (in a new root directory, and it exits
+  after 30 s; `node` decodes what it received) and removing root's
+  directories.
 - The helper script runs partly as root, and an upload lands world-writable
-  (finding 7). So after each upload, root makes it `root:root` 0644 and the
-  host compares its SHA-256 with the local file before anything runs it.
+  (finding 7). So after each upload, root copies it into a directory it
+  makes then, removes the upload, and the host compares the copy's SHA-256
+  with the local file before anything runs it.
 - The lab user's password is random. It reaches each router as an
   uploaded `.rsc` file that is imported and deleted, so it never appears in
-  a command line or the transcript. In the container it goes into a new
-  directory with mode 0700 owned by `node`, so the upload's 0666 doesn't
-  expose it, and is removed at the end.
+  a command line or the transcript. On the lab host it stays in a private
+  temporary directory that teardown removes. In the container it goes into
+  a new directory with mode 0700 owned by `node`, so the upload's 0666
+  doesn't expose it, and is removed at the end. The RADIUS user and secret
+  (`alice`, `lab7secret`) are fixed test values in the script, for a
+  throwaway User Manager on the lab peer.
+- One thing stays: the MQTT message the peer received, in
+  `/iot/mqtt/subscriptions/recv`. RouterOS can only `clear` that whole
+  list (finding 8), which could take rows that aren't the probe's, so the
+  probe leaves it.
 - The container's output comes back base64-encoded, because some
   `/container/shell` replies arrived with line breaks missing (finding 9).
 
@@ -500,11 +517,12 @@ beyond it. "Opened by" is the side that starts the exchange.
      to 1179 or btest's control connection.
    - One case broke: btest UDP `receive` with the peer as client. The
      container's UDP data is a new flow, so it left as
-     `172.31.77.1:<port>`. The peer answered each datagram with ICMP *port
-     unreachable*, quoting it, and counted nothing. A static `srcnat
+     `172.31.77.1:<port>`. The peer sent ICMP *port unreachable* replies
+     quoting those datagrams (298 ICMP packets against 87,367 UDP ones in
+     the capture) and counted nothing. A static `srcnat
      action=accept` for container → peer, placed above the dynamic rule,
      bypassed the masquerade, and the same test then received data
-     (`rx-total-average` 0 → 278724000 bit/s). Other protocols where the
+     (`rx-total-average` 0 → 257274000 bit/s). Other protocols where the
      container opens a separate flow back to a peer would likely hit the
      same, but only this one was tested. Whether the accept rule stays above
      the dynamic one after the app is re-enabled is untested.
@@ -545,16 +563,18 @@ beyond it. "Opened by" is the side that starts the exchange.
    sticky `/tmp` (`1777`, exploratory file). Two ways around it, both in
    the probe: upload into a directory the user created with mode 0700
    (the upload works there, and only that user and root can reach the
-   file), or, for a script root will run, make it root's with mode 0644 and
-   check its hash first.
-8. **Smaller things met on the way** (7.25.3). From the transcript:
+   file), or, for a script root will run, copy it as root into a
+   directory root makes then and check the copy's hash (a `chmod` on the
+   upload itself would leave a writer that already has it open able to
+   change it).
+8. **Smaller things met on the way** (7.25.3), all from the exploratory
+   file (earlier runs of the probe and interactive steps):
    - `/system/logging/action` names take letters and digits only.
    - A connected `/iot/mqtt` broker can't be removed until it's
      disconnected (`Broker is connected`).
    - `/iot/mqtt/subscriptions/recv` rows stay after their broker is
-     removed, and the menu has only `clear`.
-
-   From the exploratory file:
+     removed, and the menu has no `remove` (`clear`, `find`, `get`,
+     `print`), so a row can't be removed on its own.
    - `/iot/mqtt/disconnect` of a broker that never connected logs `Client
      not found`, and removing that broker next timed out. Afterwards REST
      stopped answering, and the native API timed out on `/iot/mqtt`, until
