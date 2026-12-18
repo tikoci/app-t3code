@@ -624,9 +624,12 @@ Clean-up follows tier U, with a stricter journal:
   exactly the items with that value, then checks that none is left.
 - Container directories are tagged in `.owner`, and the helper's hash is
   checked before it runs.
-- BIRD writes a pid file. A stop counts only once that process (in this
-  boot, with this run's config) has exited, and a directory whose BIRD
-  still runs is never removed.
+- BIRD is found by its exact arguments in `/proc` (`-c` and this run's
+  `b.conf`), not by its pid file, which is empty while BIRD starts. A stop
+  counts only once no such process is left. A path stays pending, and keeps
+  its journal entry, in three cases: while a helper step for it still runs,
+  while it is a directory without its `.owner` yet, or while its BIRD
+  runs.
 
 Two things teardown can't undo: the host's `/ip/neighbor` rows for the
 container's announcements, which age out by themselves, and the DHCP

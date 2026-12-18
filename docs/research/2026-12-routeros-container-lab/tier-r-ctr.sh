@@ -12,8 +12,9 @@
 # during the run, each with the run's tag in .owner; rm-owned and ospf-stop
 # act only on a matching tag. The one long-lived process is root's BIRD
 # (ospf-start), which ospf-stop ends through its own socket and confirms
-# gone by scanning /proc for its config path; rm-owned won't remove a
-# directory whose BIRD (or its start) is still running.
+# gone by matching its exact arguments in /proc. ospf-stop and rm-owned
+# report a path pending (exit 1, so teardown keeps its entry) while a step
+# for it still runs, while it has no .owner yet, or while its BIRD runs.
 #
 #   tier-r-ctr.sh info
 #   tier-r-ctr.sh icmp <peer-ip> <host-ip>
@@ -45,28 +46,57 @@ newdir() {
 		exit 1
 	}
 }
-# bird_pids <dir>: every process that belongs to the BIRD of <dir>, read from
-# /proc rather than BIRD's pid file (empty while BIRD starts, and unlinked
-# before it exits): one whose command line names <dir>/b.conf (the wrapper
-# and BIRD itself), or this helper still starting it (ospf-start/ospf-node
-# for <dir>), other than the caller and its ancestors. The path carries the
-# run's tag, so no other process matches.
-bird_pids() {
-	# this process and its ancestors (ospf-node calls ospf-stop) don't count
-	anc=" " ap=$$
+# procs <tag> <path> <helper|bird>: pids of processes, other than the caller,
+# its ancestors (ospf-node calls ospf-stop) and copies of it (its subshells),
+# matched by exact arguments
+# in /proc/<pid>/cmdline (BIRD's pid file is empty while it starts and gone
+# before it exits):
+#   helper  this script (an argument named .../tier-r-ctr.sh) with <tag> and
+#           <path> as arguments: a step for <path> still in flight
+#   bird    BIRD or its wrapper (an argument named .../bird) with "-c" and
+#           "<path>/b.conf" as consecutive arguments
+procs() {
+	# $$ names the script even in a subshell, so start from awk's parent: the
+	# shell running this (a subshell has its own pid, the same command line)
+	me=$(awk '$1 == "PPid:" {print $2}' /proc/self/status)
+	mine=$(tr '\0' '\n' <"/proc/$me/cmdline" 2>/dev/null)
+	anc=" " ap=$me
 	while [ -n "$ap" ] && [ "$ap" -gt 1 ]; do
 		anc="$anc$ap "
-		ap=$(awk '{print $4}' "/proc/$ap/stat" 2>/dev/null)
+		ap=$(awk '$1 == "PPid:" {print $2}' "/proc/$ap/status" 2>/dev/null)
 	done
 	for pd in /proc/[0-9]*; do
 		case "$anc" in *" ${pd#/proc/} "*) continue ;; esac
-		c=$(tr '\0' ' ' <"$pd/cmdline" 2>/dev/null) || continue
-		case "$c" in
-		*"$1/b.conf"* | *"ospf-start "*" $1 "* | *"ospf-node "*" $1 "* | *"ospf-node "*" $1") echo "${pd#/proc/}" ;;
-		esac
+		c=$({ tr '\0' '\n' <"$pd/cmdline"; } 2>/dev/null) || continue # gone meanwhile
+		# this call's own subshells and not-yet-exec'd children
+		[ "$c" = "$mine" ] && continue
+		printf '%s\n' "$c" | awk -v t="$1" -v d="$2" -v k="$3" '
+			{ a[NR] = $0; n = split($0, b, "/"); base[NR] = b[n] }
+			END {
+				for (i = 1; i <= NR; i++) {
+					if (base[i] == "tier-r-ctr.sh") h = 1
+					if (base[i] == "bird") w = 1
+					if (a[i] == t) ht = 1
+					if (a[i] == d) hd = 1
+					if (a[i] == "-c" && a[i + 1] == d "/b.conf") c = 1
+				}
+				exit !((k == "helper" && h && ht && hd) || (k == "bird" && w && c))
+			}' && echo "${pd#/proc/}"
 	done
 }
-bird_alive() { [ -n "$(bird_pids "$1")" ]; }
+# settled <tag> <path>: 0 if nothing about <path> is in flight; 1 (pending,
+# keep the journal entry) while a step for it still runs, or while it is a
+# directory without an .owner yet (between mkdir and the tag)
+settled() {
+	if [ -n "$(procs "$1" "$2" helper)" ]; then
+		echo "a step for $2 is still running: kept for a later teardown"
+		return 1
+	fi
+	if [ -d "$2" ] && [ ! -L "$2" ] && [ ! -s "$2/.owner" ]; then
+		echo "$2 has no .owner yet: kept for a later teardown"
+		return 1
+	fi
+}
 owned() { [ -d "$2" ] && [ ! -L "$2" ] && [ "$(cat "$2/.owner" 2>/dev/null)" = "$1" ]; }
 # payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
 payload_elf() {
@@ -259,28 +289,32 @@ ospf-show)
 	;;
 ospf-stop)
 	# ospf-stop <tag> <dir>: end the BIRD started in <dir> (as the user who
-	# started it) and confirm its process is gone; exit 1 if it isn't
-	owned "$2" "$3" || {
+	# started it) and confirm it is gone; exit 1 while it isn't, or while its
+	# start is still in flight
+	settled "$2" "$3" || exit 1
+	if [ -e "$3" ] && ! owned "$2" "$3"; then
 		echo "$3 is not this run's ($2): left alone"
 		exit 0
-	}
-	bird_alive "$3" || {
+	fi
+	[ -n "$(procs "$2" "$3" bird)" ] || {
 		echo "no BIRD running from $3"
 		exit 0
 	}
 	"$T/birdc" -s "$3/ctl" down >/dev/null 2>&1
 	i=0
-	while bird_alive "$3" && [ "$i" -lt 8 ]; do
+	while [ -n "$(procs "$2" "$3" bird)" ] && [ "$i" -lt 8 ]; do
 		sleep 1
 		i=$((i + 1))
 	done
-	if bird_alive "$3"; then
-		# shellcheck disable=SC2046 # one pid per word
-		kill -TERM $(bird_pids "$3") 2>/dev/null
+	bp=$(procs "$2" "$3" bird)
+	if [ -n "$bp" ]; then
+		# shellcheck disable=SC2086 # one pid per word
+		kill -TERM $bp 2>/dev/null
 		sleep 2
 	fi
-	if bird_alive "$3"; then
-		echo "STILL RUNNING: bird ($(bird_pids "$3" | tr '\n' ' '))"
+	bp=$(procs "$2" "$3" bird)
+	if [ -n "$bp" ]; then
+		echo "STILL RUNNING: bird ($(echo $bp))"
 		exit 1
 	fi
 	if r=$(ip route show proto bird); then
@@ -336,13 +370,15 @@ caps-use)
 rm-owned)
 	# rm-owned <tag> <path>...: a directory goes if its .owner is <tag>; a
 	# plain file (the raw upload) if its name contains <tag>. Anything else,
-	# symlinks included, is left alone. Exit 1 only if a removal fails.
+	# symlinks included, is left alone. Exit 1 if a removal fails, or while
+	# a path isn't settled or its BIRD still runs (the entry stays journalled).
 	tag=$2
 	shift 2
 	for f in "$@"; do
+		settled "$tag" "$f" || exit 1
 		if [ ! -e "$f" ] && [ ! -L "$f" ]; then
 			echo "absent: $f"
-		elif owned "$tag" "$f" && bird_alive "$f"; then
+		elif owned "$tag" "$f" && [ -n "$(procs "$tag" "$f" bird)" ]; then
 			echo "BIRD still running from $f: not removing it"
 			exit 1
 		elif owned "$tag" "$f"; then
@@ -355,7 +391,7 @@ rm-owned)
 	done
 	;;
 *)
-	sed -n '2,32p' "$0"
+	sed -n '2,34p' "$0"
 	exit 2
 	;;
 esac
