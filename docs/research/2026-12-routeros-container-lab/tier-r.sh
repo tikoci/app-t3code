@@ -260,7 +260,7 @@ trap 'exit 130' INT TERM
 say "tier R on $H (host) and $P (peer), $(date -u +%Y-%m-%dT%H:%MZ)"
 for r in "$H" "$P"; do get "$r" /system/resource '{version, "architecture-name", "board-name"}'; done
 get "$H" /container "select(.name==\"$CTR\") | {name, \"image-id\": .\"image-id\"[0:12], interface}"
-get "$H" /ip/neighbor/discovery-settings '{"discover-interface-list", protocol, mode}'
+get "$H" /ip/neighbor/discovery-settings '{"discover-interface-list", "discover-interval", protocol, mode}'
 retr "$H" /ipv6/address
 H_LL=$(jq -r --arg b "$BR" '.data[]? | select(.interface==$b and (.address | startswith("fe80"))) | .address | sub("/.*"; "")' "$out" | head -1)
 [ -n "$H_LL" ] || die "no link-local address on $BR"
@@ -321,7 +321,7 @@ add "$P" /routing/ospf/area name "name=a7-$tag instance=o7-$tag area-id=0.0.0.0 
 add "$P" /routing/ospf/interface-template comment "area=a7-$tag interfaces=ether2 type=broadcast comment=lab7-$tag"
 add "$P" /routing/ospf/interface-template comment "area=a7-$tag interfaces=lab7lo-$tag passive comment=lab7-$tag-lo"
 # BIRD's stop is journalled after its directory, so teardown stops it first;
-# rm-owned refuses a directory whose BIRD is still running
+# rm-owned refuses a directory whose BIRD (found in /proc) is still running
 jr "$H ctrrm node $tag /tmp/lab7ospf-n-$tag"
 jr "$H ctrospf node $tag /tmp/lab7ospf-n-$tag"
 ctr ospf-node "$tag" "/tmp/lab7ospf-n-$tag"

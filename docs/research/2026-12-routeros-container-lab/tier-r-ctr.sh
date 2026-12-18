@@ -12,7 +12,8 @@
 # during the run, each with the run's tag in .owner; rm-owned and ospf-stop
 # act only on a matching tag. The one long-lived process is root's BIRD
 # (ospf-start), which ospf-stop ends through its own socket and confirms
-# gone by its pid file; rm-owned won't remove a directory whose BIRD runs.
+# gone by scanning /proc for its config path; rm-owned won't remove a
+# directory whose BIRD (or its start) is still running.
 #
 #   tier-r-ctr.sh info
 #   tier-r-ctr.sh icmp <peer-ip> <host-ip>
@@ -44,15 +45,28 @@ newdir() {
 		exit 1
 	}
 }
-# bird_alive <dir>: the BIRD started in <dir> is still running: its pid file
-# names a live process whose command line has <dir>/b.conf, in this boot
-bird_alive() {
-	[ -f "$1/bird.pid" ] || return 1
-	[ "$(cat "$1/boot" 2>/dev/null)" = "$(cat /proc/sys/kernel/random/boot_id)" ] || return 1
-	bp=$(cat "$1/bird.pid")
-	case "$bp" in "" | *[!0-9]*) return 1 ;; esac
-	tr '\0' ' ' <"/proc/$bp/cmdline" 2>/dev/null | grep -qF "$1/b.conf"
+# bird_pids <dir>: every process that belongs to the BIRD of <dir>, read from
+# /proc rather than BIRD's pid file (empty while BIRD starts, and unlinked
+# before it exits): one whose command line names <dir>/b.conf (the wrapper
+# and BIRD itself), or this helper still starting it (ospf-start/ospf-node
+# for <dir>), other than the caller and its ancestors. The path carries the
+# run's tag, so no other process matches.
+bird_pids() {
+	# this process and its ancestors (ospf-node calls ospf-stop) don't count
+	anc=" " ap=$$
+	while [ -n "$ap" ] && [ "$ap" -gt 1 ]; do
+		anc="$anc$ap "
+		ap=$(awk '{print $4}' "/proc/$ap/stat" 2>/dev/null)
+	done
+	for pd in /proc/[0-9]*; do
+		case "$anc" in *" ${pd#/proc/} "*) continue ;; esac
+		c=$(tr '\0' ' ' <"$pd/cmdline" 2>/dev/null) || continue
+		case "$c" in
+		*"$1/b.conf"* | *"ospf-start "*" $1 "* | *"ospf-node "*" $1 "* | *"ospf-node "*" $1") echo "${pd#/proc/}" ;;
+		esac
+	done
 }
+bird_alive() { [ -n "$(bird_pids "$1")" ]; }
 owned() { [ -d "$2" ] && [ ! -L "$2" ] && [ "$(cat "$2/.owner" 2>/dev/null)" = "$1" ]; }
 # payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
 payload_elf() {
@@ -207,9 +221,8 @@ log "$3/bird.log" all;
 protocol device {}
 protocol ospf v2 o7 { ipv4 { import all; export none; }; area 0 { interface "$IF" { type broadcast; }; }; }
 EOF
-	cat /proc/sys/kernel/random/boot_id >"$3/boot" || exit 1
 	step "BIRD with OSPF on $IF (as $(id -un))"
-	"$T/bird" -c "$3/b.conf" -s "$3/ctl" -P "$3/bird.pid"
+	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
 	echo "bird exit $?"
 	sleep 2
 	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep o7
@@ -220,7 +233,6 @@ ospf-start)
 	# as root: OSPF with the host, and the OSPF routes exported to the
 	# container's kernel table (needs CAP_NET_ADMIN); BIRD removes them at exit
 	newdir "$2" "$3"
-	cat /proc/sys/kernel/random/boot_id >"$3/boot" || exit 1
 	cat >"$3/b.conf" <<EOF
 router id $4;
 log "$3/bird.log" all;
@@ -233,7 +245,7 @@ protocol ospf v2 o7 {
 }
 EOF
 	step "BIRD with OSPF on $IF and kernel export (as $(id -un))"
-	"$T/bird" -c "$3/b.conf" -s "$3/ctl" -P "$3/bird.pid"
+	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
 	echo "bird exit $?"
 	sleep 2
 	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep -E 'o7|k7'
@@ -258,16 +270,17 @@ ospf-stop)
 	}
 	"$T/birdc" -s "$3/ctl" down >/dev/null 2>&1
 	i=0
-	while bird_alive "$3" && [ "$i" -lt 5 ]; do
+	while bird_alive "$3" && [ "$i" -lt 8 ]; do
 		sleep 1
 		i=$((i + 1))
 	done
 	if bird_alive "$3"; then
-		kill -TERM "$(cat "$3/bird.pid")"
+		# shellcheck disable=SC2046 # one pid per word
+		kill -TERM $(bird_pids "$3") 2>/dev/null
 		sleep 2
 	fi
 	if bird_alive "$3"; then
-		echo "STILL RUNNING: bird ($(cat "$3/bird.pid"))"
+		echo "STILL RUNNING: bird ($(bird_pids "$3" | tr '\n' ' '))"
 		exit 1
 	fi
 	if r=$(ip route show proto bird); then
@@ -316,7 +329,7 @@ caps-use)
 	step "arp-scan, rootfs copy"
 	"$rd/arp-scan" -I "$IF" -q -t 300 -r 1 "$host" 2>&1 | grep -E '^172|ERROR|ermission|privilege' | head -2
 	step "ndisc6, rootfs copy"
-	"$rd/ndisc6" -1 -r1 -w1000 "$ll" "$IF" 2>&1 | tail -1
+	"$rd/ndisc6" -1 -r1 -w1000 "$ll" "$IF" 2>&1 | tail -2
 	step "arping, rootfs copy, with LD_LIBRARY_PATH set to its payload's libraries"
 	LD_LIBRARY_PATH=$lib "$rd/arping" -c1 -w2 -i "$IF" "$host" 2>&1 | tail -1
 	;;

@@ -796,8 +796,8 @@ the app bridge `internal`. "Peer" is `peer7`, `172.31.77.2` beyond it.
 - **Phase 3, tier R is done** on x86 (above). Still open in tier R:
   whether `/app/update` keeps file capabilities set on the container's
   root filesystem; RA (`rdisc6`); VRRP (no `keepalived` in the image);
-  RoMON (centrs no longer has it); IPv6 OSPF; and an L2 peer other than
-  the host.
+  RoMON (the image's centrs CLI doesn't list it); IPv6 OSPF; and an L2
+  peer other than the host.
 - **Phase 3, tier A**: tunnels (WireGuard, IPsec, OpenVPN, SSTP, L2TP,
   GRE/VXLAN), against the same two peers and in the same shape. Then feed
   the map into README's *Privileges by tool* table, which today records

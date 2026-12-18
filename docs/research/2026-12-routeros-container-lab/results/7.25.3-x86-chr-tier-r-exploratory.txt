@@ -48,7 +48,7 @@ routing nmap missing=2
 routing nping missing=0
 routing rdisc6 missing=0
 
-## 4. centrs in the image has no RoMON
+## 4. The image's centrs CLI help lists no RoMON
 # routeros-protocol-map.md (2026-11-05) lists romon among centrs 0.1.10's
 # protocols. The image's centrs, as node:
 $ centrs --help | head -1
