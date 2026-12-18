@@ -1,0 +1,223 @@
+# RouterOS 7.25.3 x86 CHRs (up016, peer7), 2026-12-17: #7 phase 3, tier U,
+# exploratory observations that tier-u.sh does not reproduce. Each block says
+# where it came from: the first scripted run (an earlier tier-u.sh, before the
+# container output was base64-encoded), an interactive step in the session, or
+# (block 8) an earlier tier-u.sh run against a lab set up to make it refuse.
+# Blocks 8d, 8e and the end of block 9 name the scripts they came from.
+# The scripted evidence is 7.25.3-x86-chr-tier-u.txt.
+
+## 1. /container/shell replies with line breaks missing (first scripted run)
+# Container side: a printf '%-14s %s\n' loop and plain echo lines, run through
+#   centrs execute --quickchr up016 '/container/shell app-t3code cmd="sh -l /tmp/<script> info"' --json
+# and printed from .data.ret with \r removed. Verbatim excerpt; note the joins:
+mosquitto_pub  /usr/bin/mosquitto_pub
+mosquitto_sub  /usr/bin/mosquitto_subuvx            /usr/local/bin/uvx
+python3        /usr/bin/python3
+text2pcap      /data/.local/share/t3code-tools/bin/text2pcapcentrs centrs 0.2.0-next.33BIRD version 2.17.6TShark (Wireshark) 4.4.19./data/.local/share/t3code-tools/groups/capture/amd64-trixie-b8cc74501ffdc588/root/usr/bin/nfcapd: Version: 1.7.5-release Options: NSEL-NEL ZSTD BZIP2 Date: Wed Oct 23 19:53:03 CEST 2024
+--- listeners (as node)bird exit 0
+--- dig @peer peer7.lab7172.31.77.2
+
+## 2. /ip/traffic-flow/target takes no comment (first scripted run)
+peer7> /ip/traffic-flow/target/add dst-address=172.18.0.2 port=9995 version=9 comment=lab7
+{"error":"RouterOS rejected the parameter \"comment\" while parsing the command."}
+{"error":"RouterOS rejected the parameter \"comment\" while parsing the command."}
+
+## 3. BGP on 7.25.3 needs an instance (interactive, peer7)
+peer7> /routing/bgp/connection/add name=c7a as=65002 local.role=ebgp remote.address=172.31.77.1 remote.as=65001 multihop=yes output.network=bgp-out router-id=172.31.77.2 ...
+"RouterOS rejected the parameter \"router-id\" while parsing the command."
+peer7> /routing/bgp/connection/add name=c7a as=65002 local.role=ebgp remote.address=172.31.77.1 remote.as=65001 multihop=yes output.network=bgp-out ...
+"RouterOS reported an error: missing =instance="
+peer7> /routing/bgp/instance/add name=i7 as=65002 router-id=172.31.77.2
+"*1"
+
+## 4. BGP with the container dialing out (interactive)
+# BIRD (as node) in app-t3code: local 172.18.0.2 port 1179 as 65001;
+# neighbor 172.31.77.2 port 179 as 65002; multihop; exports 10.88.88.0/24.
+# peer7: /routing/bgp/connection add instance=i7 remote.address=172.31.77.1
+#   (the host's link address: the app's masquerade) remote.as=65001 multihop=yes
+#   output.network=bgp-out (10.77.77.0/24)
+$ birdc -s /tmp/lab/bird.ctl show protocols a7
+a7         BGP        ---        up     21:24:05.376  Established
+$ birdc -s /tmp/lab/bird.ctl show route protocol a7
+10.77.77.0/24        unreachable [a7 21:24:05.385 from 172.31.77.2] * (100) [AS65002i]
+peer7> print /routing/bgp/session
+{"name":"c7a-1","ra":"172.31.77.1","rp":null,"lp":null,"established":"true","pc":"0"}
+peer7> print /ip/route where bgp
+{"dst-address":"10.88.88.0/24","gateway":"172.18.0.2"}
+
+## 5. tcpdump as root in the image (interactive, user=root)
+$ timeout 60 tcpdump -i any -w /tmp/lab/trap.pcap udp port 162
+(Promiscuous mode not supported on the "any" device)
+tcpdump: Couldn't find user 'tcpdump'
+
+## 6. An uploaded file in the container's /tmp, as node (interactive)
+# The file was uploaded with centrs transfer ... upload <f> pcie1/apps/t3code/t3code_root/tmp/<name>.
+$ stat -c "%a %U" /tmp
+1777 root
+$ ls -ln /tmp/cx-1797545672521875625.sh
+-rw-rw-rw- 1 0 0 194 Dec 17 22:14 /tmp/cx-1797545672521875625.sh
+$ rm /tmp/cx-1797545672521875625.sh
+rm: cannot remove '/tmp/cx-1797545672521875625.sh': Operation not permitted
+
+## 7. /iot/mqtt: disconnect, then remove, of a broker that never connected (interactive, peer7)
+# While checking what teardown may safely replay. The broker pointed at
+# 127.0.0.1:1883 (nothing listens there) and was never connected.
+peer7> /iot/mqtt/brokers/add name=b7test address=127.0.0.1 port=1883 client-id=x
+"*4"
+peer7> /iot/mqtt/disconnect broker=b7test
+{}            (log: mqtt,warning Client not found)
+peer7> /iot/mqtt/brokers/remove [find where name=b7test]
+RouterOS dropped the reply for this command (action timed out)
+# log, verbatim:
+22:47:05 system,info item added by api:admin@10.0.2.2 (*4 = /iot mqtt brokers add address=127.0.0.1 client-id=x name=b7test port=1883)
+22:47:05 mqtt,warning Client not found
+22:47:05 mqtt,warning removing broker b7test
+22:48:05 script,error,debug (api:admin@10.0.2.2) action timed out - try again, if error continues contact MikroTik support and send a supout file (13) (/iot/mqtt/brokers/remove *0) (/iot/mqtt/brokers/remove; line 1)
+# Afterwards REST (/console/inspect, /system/resource) timed out, and the
+# native API answered /system/resource but timed out on /iot/mqtt/brokers.
+# After quickchr stop/start the broker was still there, and a plain
+#   /iot/mqtt/brokers/remove *4
+# succeeded at once. Since then tier-u.sh's teardown disconnects a broker
+# only if /iot/mqtt/brokers reports it connected.
+
+## 8. Teardown checks (scripted; a-c with the scripts of 3b62fed, d with 00b0134's, e with the committed ones; abridged)
+# a) A user lab7 already on peer7 (disabled, comment=preexisting): the run
+#    stops before importing there; teardown removes only what the run made.
+## lab user lab7 on both routers, password random and never printed or put in a command line
+up016> /import file-name=lab7user-1797548327.rsc
+"Script file loaded and executed successfully"
+up016> /file/remove lab7user-1797548327.rsc
+up016: user lab7 is *4
+
+ABORT: a user lab7 already exists on peer7: not touching it
+
+## teardown (undo /tmp/tier-u-up016-peer7.state, last first)
+up016> /user/remove *4
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548327.sh
+removed /tmp/tier-u-ctr-1797548327.sh
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548327-td.sh
+removed /tmp/tier-u-ctr-1797548327-td.sh
+teardown complete
+# peer7 /user afterwards: admin, lab7 (comment preexisting)
+#
+# b) A /tmp/lab in the container that the run didn't make (mkdir as node,
+#    one file "foreign"): start refuses with exit 3, the run stops, and
+#    teardown never runs stop on it.
+## container listeners
+app-t3code$ tier-u-ctr.sh start 172.31.77.2 172.18.0.1 172.18.0.2
+/tmp/lab exists: another lab's, left alone
+
+ABORT: the container has a /tmp/lab this run did not make
+
+## teardown (undo /tmp/tier-u-up016-peer7.state, last first)
+app-t3code$ tier-u-ctr.sh rmfiles /tmp/lab7pw-1797548338
+removed /tmp/lab7pw-1797548338
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548338.sh
+removed /tmp/tier-u-ctr-1797548338.sh
+app-t3code user=root$ tier-u-ctr.sh rmfiles /tmp/tier-u-ctr-1797548338-td.sh
+removed /tmp/tier-u-ctr-1797548338-td.sh
+teardown complete
+# afterwards, in the container: ls -ln /tmp/lab
+#   -rw-rw-rw- 1 1000 1000 10 Dec 17 22:58 foreign
+#
+# c) An entry teardown can't undo (a quickchr name that doesn't exist),
+#    between one already gone and one that works:
+$ cat <state>
+peer7 rm /ip/dns/static *FFFF
+nosuch7 set /snmp enabled="false"
+peer7 cmd /tool/sniffer/stop
+$ sh tier-u.sh teardown   (exit 1)
+## teardown (undo /tmp/tier-u-up016-peer7.state, last first)
+peer7> /tool/sniffer/stop
+{}
+nosuch7> /snmp/set enabled="false"
+{"error":"No quickchr machine named \"nosuch7\" is registered."}
+  NOT UNDONE: nosuch7 set /snmp enabled="false"
+peer7> /ip/dns/static/remove *FFFF
+{"error":"RouterOS has no such item: no such item (4) (/ip/dns/static/remove; line 1)"}
+teardown INCOMPLETE: 1 entries kept in /tmp/tier-u-up016-peer7.state; fix the cause and run 'sh tier-u.sh teardown'
+$ cat <state>
+nosuch7 set /snmp enabled="false"
+# With that line removed by hand, a second teardown: "teardown complete",
+# exit 0, and the state file is gone.
+#
+# Not exercised: the helper's hash check failing (it would need a writer
+# between the upload and the check).
+#
+# d) A run cut off by a host reboot (lab host and both CHRs went down during
+#    the container tests). The state file survived in ~/.local/state/tier-u;
+#    after starting the CHRs again, `sh tier-u.sh teardown` replayed it. The
+#    container's /tmp is on its disk, so the run's directories were still
+#    there and carried the run's tag; its listeners were gone with the reboot.
+## teardown (undo /home/amm0bot/.local/state/tier-u/up016-peer7.state, last first)
+up016> /routing/bgp/connection/remove *1
+peer7> /routing/bgp/connection/remove *1
+app-t3code$ tier-u-ctr.sh stop 179755983653377
+removed /tmp/lab
+up016> /routing/bgp/instance/remove *1
+peer7> /routing/bgp/instance/remove *1
+peer7> /ip/firewall/address-list/remove *1
+peer7> /ip/route/remove *80000004
+peer7> /radius/remove *1
+peer7> /radius/incoming/set accept="false"
+peer7> /user-manager/user/remove *1
+peer7> /user-manager/router/remove *1
+peer7> /user-manager/set enabled="false"
+peer7> /tool/sniffer/set streaming-enabled="false" streaming-server="0.0.0.0:37008" filter-interface="" filter-ip-protocol=""
+peer7> /ip/traffic-flow/target/remove *1
+peer7> /ip/traffic-flow/set enabled="false" interfaces="all" active-flow-timeout="30m" inactive-flow-timeout="15s"
+peer7> /system/logging/remove *5
+peer7> /system/logging/action/remove *4
+peer7> /tool/bandwidth-server/set authenticate="true"
+peer7> /ip/dns/static/remove *1
+peer7> /ip/dns/set allow-remote-requests="false"
+peer7> /snmp/set enabled="false"
+app-t3code$ tier-u-ctr.sh rm-owned 179755983653377 /tmp/lab7pw-179755983653377
+removed /tmp/lab7pw-179755983653377
+peer7> /user/remove *2
+peer7> /file/remove [find where name="lab7user-179755983653377.rsc"]
+up016> /user/remove *2
+up016> /file/remove [find where name="lab7user-179755983653377.rsc"]
+app-t3code user=root$ tier-u-ctr.sh rm-owned 179755983653377 /tmp/tier-u-up-179755983653377.sh /tmp/tier-u-179755983653377
+absent: /tmp/tier-u-up-179755983653377.sh
+removed /tmp/tier-u-179755983653377
+app-t3code user=root$ tier-u-ctr.sh rm-owned 179762630059734-td /tmp/tier-u-up-179762630059734-td.sh /tmp/tier-u-179762630059734-td
+absent: /tmp/tier-u-up-179762630059734-td.sh
+removed /tmp/tier-u-179762630059734-td
+teardown complete
+# exit 0
+
+#
+# e) A /tmp/lab left from before a kernel restart (the committed scripts).
+#    Set up by hand as node: .owner 8e000, a boot file holding an old boot
+#    id, and a pids file naming pid 999999; the state file held only
+#    "up016 ctrlab 8e000". stop compares the boot id and signals nothing.
+## teardown (undo /home/amm0bot/.local/state/tier-u/up016-peer7.state, last first)
+app-t3code$ tier-u-ctr.sh stop 8e000
+the container's kernel restarted since start: nothing to signal
+removed /tmp/lab
+app-t3code user=root$ tier-u-ctr.sh rm-owned 179762850834058-td /tmp/tier-u-up-179762850834058-td.sh /tmp/tier-u-179762850834058-td
+absent: /tmp/tier-u-up-179762850834058-td.sh
+removed /tmp/tier-u-179762850834058-td
+teardown complete
+# exit 0
+
+## 9. RouterOS details from earlier scripted runs (an earlier tier-u.sh; excerpts)
+# Run 4: a log action name with a hyphen.
+peer7> /system/logging/action/add name=lab7-1797545462 target=remote remote=172.18.0.2 remote-port=5514
+{"error":"RouterOS command failed: action name can contain only letters and numbers"}
+# Run 5: teardown removed the broker without disconnecting it first.
+peer7> /iot/mqtt/brokers/remove *5
+{"error":"RouterOS command failed: Broker is connected (/iot/mqtt/brokers/remove; line 1)"}
+# Run 3: the recv list still held the rows of runs 1 and 2, whose brokers
+# teardown had removed (messages were not yet tagged with the run).
+peer7> print /iot/mqtt/subscriptions/recv
+{"topic":"lab7/down","data":"hello-from-container"}
+{"topic":"lab7/down","data":"hello-from-container"}
+{"topic":"lab7/down","data":"hello-from-container"}
+# After run 10 (the scripts of 00b0134) and its teardown, with no broker left:
+peer7> /console/inspect request=child path=iot,mqtt,subscriptions,recv   (commands only)
+["clear","find","get","print"]
+peer7> print /iot/mqtt/subscriptions/recv   (data only)
+["hello-from-container-17976263152398"]
+peer7> /iot/mqtt/subscriptions/recv/clear   (by hand; that was the only row)

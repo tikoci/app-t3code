@@ -10,7 +10,8 @@ RouterOS. This folder holds the evidence. General findings go to the
 skill. App-specific ones go to README's *Privileges by tool* table.
 
 This is a research topic folder: it grows over several sessions. Phase 1
-(capabilities) and phase 2 (health checks) are below.
+(capabilities), phase 2 (health checks) and phase 3's tier U (user-space
+protocols against RouterOS peers) are below.
 
 ## Method
 
@@ -188,7 +189,9 @@ actually works with a RouterOS peer is phase 3.
   Whether T3's agents should ever get root is a design question for #71 and
   SECURITY.md, not a lab result.
 - `node` can't listen below port 1024 (`ip_unprivileged_port_start` is
-  1024 on RouterOS, 0 under Docker), so BGP on 179 needs root there.
+  1024 on RouterOS, 0 under Docker), so a BGP speaker that must *listen*
+  on local TCP 179 needs root there. Dialing a router's 179 is not
+  affected, and RouterOS can dial another port (phase 3, finding 3).
 - Rootless namespaces are a possible no-privilege lab path for `routing`
   (BIRD) and similar tools inside the container, still to be tried.
 
@@ -356,6 +359,248 @@ the output. A `t3app health` verb in exec form (`["t3app", "health"]`)
 would fit the CLI conventions. Whether to ship it is a decision for an
 issue, not part of this research.
 
+## Phase 3: protocols against RouterOS peers
+
+Phase 3 runs the image's tools against real RouterOS, tier by tier
+(the tiers in
+[routeros-protocol-map.md](../2026-11-agent-tools/routeros-protocol-map.md)):
+**U** user space, **R** raw sockets, **A** interface and tunnel admin. Tier U
+is below; R and A follow in their own PRs.
+
+### Lab
+
+Two peers, because an agent in the app meets RouterOS in two places:
+
+- **the host**, `up016`, on the app's own bridge: the container is
+  `172.18.0.2` on `internal`, the host `172.18.0.1`. Nothing is routed or
+  NATed between them, and the host is the only router the container is
+  L2-adjacent to.
+- **a router beyond it**, `peer7`: a second quickchr CHR (7.25.3 x86, free
+  license, `user-manager` and `iot` packages) on a `socket::lab7` link to a
+  new `ether2` on `up016`. The link is `172.31.77.0/24` (`up016` `.1`,
+  `peer7` `.2`), and `peer7` has a route to `172.18.0.0/24` via `.1`.
+
+```sh
+quickchr add --name peer7 --version 7.25.3 --cpu 1 --mem 1024 \
+  --add-network user --add-network socket::lab7,capture=off
+quickchr start peer7
+quickchr set peer7 --package user-manager --package iot
+# up016: disable the app, shut down, then
+quickchr set up016 --add-network socket::lab7   # becomes ether2
+# start up016, enable the app; then, through centrs execute:
+#   peer7: /system/identity/set name=peer7
+#   peer7: /ip/address/add address=172.31.77.2/24 interface=ether2
+#   peer7: /ip/route/add dst-address=172.18.0.0/24 gateway=172.31.77.1
+#   up016: /ip/address/add address=172.31.77.1/24 interface=ether2
+```
+
+`capture=off` gives `peer7`'s link NIC a capture filter that
+`quickchr set peer7 --capture ether2=on|off` switches, which writes a pcap of
+the link on the lab host. The p1 trial license wasn't applied to `peer7`:
+quickchr 0.10 no longer reads credentials from the keychain, and orca has
+none saved. So the throughput numbers below say nothing about speed. They
+show only that data flowed.
+
+[`tier-u.sh`](tier-u.sh) runs on the lab host with centrs and jq. It
+uploads [`tier-u-ctr.sh`](tier-u-ctr.sh) into the container and runs it
+there one subcommand at a time (listeners, clients, collection). Each call
+is sized to stay well under RouterOS's 60 s reply limit. How it keeps the
+lab clean:
+
+- It records in a state file what it adds and changes, before or as it
+  makes each one: each RouterOS item by id, each setting with the value
+  before, each file it uploads to a router, and each directory it makes
+  in the container. At the end it undoes exactly those, last first, and
+  it does the same on an error or an interrupt. An entry it can't undo
+  stays in the state file, and teardown fails; `sh tier-u.sh teardown`
+  replays what is left. The state file lives in a private directory
+  (`~/.local/state/tier-u`, mode 0700), is created only if absent, and a
+  lock lets one run or teardown at a time use it. Setup steps the tests
+  depend on stop the run.
+- Items it can name in advance are recorded before it makes them: the lab
+  user (by name and a comment with the run's tag), the uploaded `.rsc`
+  files, the fetched file, the sniffer stop, the container directories.
+  Other RouterOS items are recorded by the id the add returns, so a reply
+  lost after RouterOS made the item would leave that one item behind.
+- It claims only what it made. It stops if a user `lab7` already exists
+  on either router, if the container already has a `/tmp/lab`, or if the
+  peer's sniffer is running. Every container directory it makes holds a
+  `.owner` file with the run's tag (a timestamp plus random digits), and
+  teardown stops or removes a directory only if that tag matches, so an
+  unclear reply can't hand it someone else's. The exploratory file shows
+  the refusals, a teardown that stops short, a run cut off by a host
+  reboot and then undone from its state file, and a stale `/tmp/lab`
+  from before a kernel restart (block 8).
+- In the container, every listener runs as `node` in its own process group
+  under `/tmp/lab`, and `stop`, also as `node`, signals only those groups
+  and checks BIRD has exited. If the container's kernel restarted since
+  `start` (its boot id differs), it signals nothing: those processes are
+  gone and their numbers may be someone else's. Root runs only what needs it, on paths the
+  host names, with a clean environment and a system `PATH` (the image's
+  `PATH` puts directories `node` can write first): copying in the helper
+  script, the SNMP trap listener (in a new root directory, and it exits
+  after 30 s; `node` decodes what it received) and removing root's
+  directories.
+- The helper script runs partly as root, and an upload lands world-writable
+  (finding 7). So after each upload, root copies it into a directory it
+  makes then, removes the upload, and the host compares the copy's SHA-256
+  with the local file before anything runs it.
+- The lab user's password is random. It reaches each router as an
+  uploaded `.rsc` file that is imported and deleted, so it never appears in
+  a command line or the transcript. On the lab host it stays in a private
+  temporary directory that teardown removes. In the container it goes into
+  a new directory with mode 0700 owned by `node`, so the upload's 0666
+  doesn't expose it, and is removed at the end. The RADIUS user and secret
+  (`alice`, `lab7secret`) are fixed test values in the script, for a
+  throwaway User Manager on the lab peer.
+- One thing stays: the MQTT message the peer received, in
+  `/iot/mqtt/subscriptions/recv`. RouterOS can only `clear` that whole
+  list (finding 8), which could take rows that aren't the probe's, so the
+  probe leaves it.
+- The container's output comes back base64-encoded, because some
+  `/container/shell` replies arrived with line breaks missing (finding 9).
+
+With `QC` set to the quickchr command, the NAT test also captures
+`peer7`'s link NIC. The evidence:
+
+- [`results/7.25.3-x86-chr-tier-u.txt`](results/7.25.3-x86-chr-tier-u.txt):
+  the transcript of a clean run
+- [`results/7.25.3-x86-chr-tier-u-exploratory.txt`](results/7.25.3-x86-chr-tier-u-exploratory.txt):
+  observations from the interactive steps and an earlier version of the
+  script that the probe doesn't repeat, each labelled with where it came
+  from
+
+### Tier U results (7.25.3 x86, as `node`)
+
+Every row ran as `node` (uid 1000, CapEff 0) in the unprivileged app
+container unless it says otherwise, and comes from the transcript unless it
+says *exploratory*. "Host" is `up016` on the app bridge; "peer" is `peer7`
+beyond it. "Opened by" is the side that starts the exchange.
+
+| RouterOS side | Protocol / port | Tool in the image (group) | Opened by | Result |
+|---|---|---|---|---|
+| `/snmp` | SNMP v2c, UDP 161 | `snmpwalk`, `snmpget` (core) | container, to peer | `system` walked, `sysName.0` read |
+| `/snmp/send-trap`, `trap-target` | SNMP trap, UDP **162** | `socat` listener, `tshark` decode (core, `capture`) | peer, to container | as `node`, binding 162 fails (`Permission denied`). As `user=root` the trap arrived, and `node` decoded it (finding 3) |
+| `/ip/dns` `allow-remote-requests` | DNS, UDP 53 | `dig` (core) | container, to peer | static name resolved |
+| `/user-manager` | RADIUS auth, UDP 1812 | `radtest` (core, `freeradius-utils`) | container, to peer | Access-Accept for the right password, Access-Reject (`Username or Password wrong.`) for a wrong one |
+| `/radius/incoming` | RADIUS Disconnect, UDP 3799 | `radclient` (core) | container, to peer | right secret: Disconnect-NAK, `Error-Cause = Unsupported-Extension`. Wrong secret: no reply. So the peer checks the secret and answers; a disconnect of a live session and CoA are untested |
+| `/tool/bandwidth-server` | btest, TCP 2000 + UDP | `centrs btest client` (core) | container, to peer | TCP and UDP, receive and transmit |
+| `/tool/bandwidth-test` | btest, TCP 2000 + UDP | `centrs btest server` on 2000 (core) | host and peer, to container | TCP with `connection-count=1` both ways. 2, 20 and the default (20) get `test unsupported` ([centrs#653](https://github.com/tikoci/centrs/issues/653)). UDP both ways from the host. From the peer, UDP `receive` (the container sends the data) got nothing (finding 2) |
+| `/routing/bgp` | BGP, TCP 179 | BIRD (`routing`), listening on 1179 | host and peer, to container (`remote.port=1179`) | both sessions established and both routers learned the container's `10.88.88.0/24`. Only the peer advertised a prefix back (`10.77.77.0/24`), which BIRD imported but marked unreachable: with no kernel protocol it has no route to the next hop |
+| `/routing/bgp` | BGP, TCP 179 | BIRD (`routing`) | container, to peer's 179 | *exploratory*: established with BIRD listening on 1179; the peer named the host's address (finding 2) and learned `10.88.88.0/24` |
+| `/system/logging/action` `target=remote` | syslog, UDP (port set: 5514) | `socat` (core) | peer, to container | both messages arrived; `od` shows no line end after a message, so in one file they run together |
+| `/ip/traffic-flow` | NetFlow v9, UDP (port set: 9995) | `nfcapd`, `nfdump` (`capture`) | peer, to container | flows recorded, including traffic to and from the peer itself |
+| `/tool/sniffer` streaming | TZSP, UDP (port set: 37008) | `tshark -i udpdump` (`capture`) | peer, to container | decoded live as `tzsp:eth:ip:icmp` with no capability (finding 4) |
+| `/iot/mqtt` (`iot` package) | MQTT, TCP 1883 | broker `uvx --from amqtt amqtt`; `mosquitto_pub`/`_sub` (core) | peer, to the container's broker | each direction carried a message tagged with the run: the container's subscriber got the peer's, and the peer's `recv` list got the container's. The image has no broker (finding 6) |
+| `/tool/fetch` | HTTP (port set: 8080) | `python3 -m http.server` (core) | peer, to container | file fetched, contents match |
+| WebFig | HTTP, TCP 80 | `curl` (core) | container, to peer | `200` |
+| MNDP | UDP 5678 broadcast | `centrs discover` (core) | host's announcements | the host found on `internal/veth-app-t3code`; nothing else (finding 5) |
+| MAC-Telnet | UDP 20561, L2 | `centrs execute <mac> --via mac-telnet` (core) | container, to host | works. Not tried toward the peer |
+| API, REST | TCP 8728, 80 | `centrs execute --via native-api\|rest-api` (core) | container, to host and peer | works |
+| SSH | TCP 22 | `centrs execute --via ssh` (core) | container, to host | `auth/failed`: centrs SSH uses keys only, and only a password was given. Key login untested |
+| ICMP echo | — | `ping` (iputils, core) | container, to peer | refused as `node`: gid 1000 is outside `ping_group_range` `65534 65534` (phase 1). Tier R |
+
+### Findings (tier U)
+
+1. **What tier U needed.** Every row above that works did so as `node` in
+   the unprivileged app container, without `privileged` or `devices=`.
+   Two rows need more: SNMP traps need root (finding 3), and `ping` is tier
+   R. SSH with a key is untested.
+2. **The app's masquerade changes what a router beyond the host sees.**
+   `/app` adds a dynamic rule, `chain=srcnat action=masquerade
+   in-interface=internal`, so flows the container opens leave with the
+   host's address (`172.31.77.1` here). In this lab:
+   - So the peer was configured with the **host's** address where it
+     checks the sender: User Manager's `/user-manager/router`, `/radius`
+     for incoming requests, and the BGP `remote.address` when BIRD dialled
+     out (exploratory). All three worked that way. A control with the
+     container's address there wasn't run.
+   - A side effect of that `/radius` entry (`service=login`): the peer's
+     NetFlow shows it sending its own RADIUS accounting to
+     `172.31.77.1:1813` (for the lab user's API logins). `/radius`
+     entries serve the router as a client too, not only incoming
+     requests.
+   - Exchanges the peer opened toward the container (`172.18.0.2`, with a
+     route on the peer) kept the container's address, replies included.
+     No `dst-nat` was needed for syslog, NetFlow, TZSP, MQTT, fetch, BGP
+     to 1179 or btest's control connection.
+   - One case broke: btest UDP `receive` with the peer as client. The
+     container's UDP data is a new flow, so it left as
+     `172.31.77.1:<port>`. The peer sent ICMP *port unreachable* replies
+     quoting those datagrams (295 ICMP packets against 84,113 UDP ones in
+     the capture) and counted nothing. A static `srcnat
+     action=accept` for container → peer, placed above the dynamic rule,
+     bypassed the masquerade, and the same test then received data
+     (`rx-total-average` 0 → 288906000 bit/s). Other protocols where the
+     container opens a separate flow back to a peer would likely hit the
+     same, but only this one was tested. Whether the accept rule stays above
+     the dynamic one after the app is re-enabled is untested.
+   - Traffic between the container and the host itself is not
+     source-NATed (the rule applies to forwarded traffic). btest UDP both
+     ways, BGP and MNDP worked with the host.
+3. **Ports below 1024.** `node` can't bind below 1024
+   (`ip_unprivileged_port_start` is 1024, phase 1). That mattered only where
+   RouterOS can't be pointed at another port. BGP can: RouterOS dials any
+   `remote.port`, and a client dialling the router's 179 binds no low port.
+   Syslog, NetFlow, TZSP, MQTT and fetch take a port too. SNMP traps don't:
+   `/snmp` has `trap-target` but no trap port, so the receiver needs 162,
+   which takes root here (or a `dst-nat` on the host, untested). As root,
+   `socat` on 162 received the trap, and `tshark` decoded community
+   `public`, the OID and `lab7-trap`.
+4. **Live TZSP works without capture privileges.** Wireshark's `udpdump`
+   extcap listens on a UDP port and hands the payload to the TZSP
+   dissector, so `tshark -i udpdump -o extcap.udpdump.port:37008 -o
+   extcap.udpdump.payload:tzsp` decoded RouterOS's sniffer stream live as
+   `node`. Start it through the `tshark` wrapper: run directly, `udpdump`
+   fails with `libwsutil.so.16: cannot open shared object file` (it lives
+   in the `capture` payload). The wrapper's `LD_LIBRARY_PATH` reaches it as
+   a child process.
+5. **MikroTik's L2 protocols, in this topology.** The container is on the
+   host's `internal` bridge. MNDP discovery saw the host there and nothing
+   else, and MAC-Telnet to the host worked; it wasn't tried toward the peer,
+   which is past an L3 hop. Reaching a router on the host's LAN at L2 would
+   take the container's interface bridged there, which `/app` doesn't set
+   up.
+6. **No MQTT broker or RADIUS server in the image.** `uvx --from amqtt
+   amqtt` ran a broker as `node` (the first run fetched 24 packages; later
+   runs used the uv cache under `/data`). A RADIUS server for RouterOS as
+   client wasn't tried: the image has only the FreeRADIUS clients.
+7. **Files uploaded into the container are world-writable.** A file put in
+   the container's root through RouterOS `/file` (`centrs transfer … upload
+   …/t3code_root/tmp/x`) lands as `root:root` with mode `0666`. Anyone in
+   the container can read or change it, and `node` can't remove it from the
+   sticky `/tmp` (`1777`, exploratory file). Two ways around it, both in
+   the probe: upload into a directory the user created with mode 0700
+   (the upload works there, and only that user and root can reach the
+   file), or, for a script root will run, copy it as root into a
+   directory root makes then and check the copy's hash (a `chmod` on the
+   upload itself would leave a writer that already has it open able to
+   change it).
+8. **Smaller things met on the way** (7.25.3), all from the exploratory
+   file (earlier runs of the probe and interactive steps):
+   - `/system/logging/action` names take letters and digits only.
+   - A connected `/iot/mqtt` broker can't be removed until it's
+     disconnected (`Broker is connected`).
+   - `/iot/mqtt/subscriptions/recv` rows stay after their broker is
+     removed, and the menu has no `remove` (`clear`, `find`, `get`,
+     `print`), so a row can't be removed on its own.
+   - `/iot/mqtt/disconnect` of a broker that never connected logs `Client
+     not found`, and removing that broker next timed out. Afterwards REST
+     stopped answering, and the native API timed out on `/iot/mqtt`, until
+     a restart. After the restart, removing the same broker worked at once.
+     Seen once.
+   - `/routing/bgp/connection` needs `instance=`, and `router-id` belongs
+     to the instance.
+   - `/ip/traffic-flow/target` takes no `comment`.
+   - `tcpdump` as root in the image fails with `Couldn't find user
+     'tcpdump'`, because there's no such user to drop privileges to; `-Z
+     root` should avoid that (tier R).
+9. **`/container/shell` replies lost line breaks.** Through `centrs
+   execute` (native API), some multi-line outputs came back with lines run
+   together, e.g. `…/usr/bin/mosquitto_subuvx …` (exploratory file).
+   Whether RouterOS or centrs drops them is untested. The probe base64s its
+   output instead.
+
 ## Still to do (#7 plan)
 
 - **Phase 2 (health checks) is done** on x86. Still open: an image
@@ -371,5 +616,15 @@ issue, not part of this research.
   capabilities, no cgroup child.
 - **`devices=` on real hardware** (finding 6), whenever a router with a
   spare USB or PCI device is in the lab.
-- **Phase 3: protocols** against a peer CHR, tier by tier, producing the
-  tools ↔ RouterOS commands/protocols map.
+- **Phase 3, tier U is done** on x86 (above). Still open in tier U: a
+  RADIUS server in the container for RouterOS as client; a disconnect of a
+  live session and CoA; SNMPv3; centrs SSH with a key; MAC-Telnet toward a
+  router past the host; the container dialling BGP in the scripted run;
+  `exabgp` through `uvx`; a `dst-nat` on the host for traps; and whether a
+  static NAT accept stays above the app's dynamic masquerade across a
+  re-enable.
+- **Phase 3, tiers R and A**: raw sockets (ping, ARP, OSPF, LLDP, PPPoE
+  discovery, live capture) and tunnels (WireGuard, IPsec, OpenVPN, SSTP,
+  L2TP, GRE/VXLAN), against the same two peers and in the same shape. Then
+  feed the map into README's *Privileges by tool* table, which today
+  records Docker results only.
