@@ -112,25 +112,33 @@ ctr() {
 	sed '$d' "$out.txt"
 	return "$rc"
 }
-# inflight / landed <reply>: a container command is in flight from now until
-# its reply lands. A reply that never came (timeout, interrupt) leaves the
-# mark, and teardown first waits until that command must have finished:
-# every step is sized well under RouterOS's 60 s reply limit.
-inflight() { date +%s >"$SD/$H-$P.inflight" || die "could not write the in-flight mark"; }
-# Only a successful reply clears it: an error may be RouterOS's own timeout,
-# with the command still running.
-landed() { [ "$(jq -r .ok "$1" 2>/dev/null)" = true ] && rm -f "$SD/$H-$P.inflight"; }
+# inflight / landed <reply>: a container command is in flight ($SD/...cur)
+# from its dispatch until a successful reply lands. A call without one (a
+# timeout, an error that may be RouterOS's own timeout, an interrupt) moves
+# its time to ...lost, which only teardown's quiesce clears, after waiting:
+# every step is sized well under RouterOS's 60 s reply limit, so 75 s after
+# the latest lost call nothing of it can still run. A later successful call
+# doesn't clear an earlier loss.
+inflight() { date +%s >"$SD/$H-$P.cur" || die "could not write the in-flight mark"; }
+landed() {
+	if [ "$(jq -r .ok "$1" 2>/dev/null)" = true ]; then
+		rm -f "$SD/$H-$P.cur"
+	else
+		mv -f "$SD/$H-$P.cur" "$SD/$H-$P.lost"
+	fi
+}
 quiesce() {
-	f=$SD/$H-$P.inflight
-	[ -f "$f" ] || return 0
-	t0=$(cat "$f") now=$(date +%s)
-	case "$t0" in "" | *[!0-9]*) t0=$now ;; esac
+	# a .cur left by an interrupt counts as lost too; take the latest time
+	t0=$(cat "$SD/$H-$P.cur" "$SD/$H-$P.lost" 2>/dev/null | sort -n | tail -1)
+	[ -n "$t0" ] || return 0
+	now=$(date +%s)
+	case "$t0" in *[!0-9]*) t0=$now ;; esac
 	w=$((t0 + 75 - now))
 	if [ "$w" -gt 0 ]; then
 		echo "a container command's reply was lost: waiting ${w} s for it to finish"
 		sleep "$w"
 	fi
-	rm -f "$f"
+	rm -f "$SD/$H-$P.cur" "$SD/$H-$P.lost"
 }
 both() { # both <subcommand> [args]: as node, then as root
 	ctr "$@"
@@ -148,7 +156,7 @@ upload_ctr() {
 	# exists without its tag, and rm-owned sweeps a $hd.new left halfway
 	inflight
 	centrs execute --quickchr "$H" --yes --timeout 65s \
-		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd.new && echo $tag > $hd.new/.owner && /usr/bin/cp -P $up $hd.new/tier-r-ctr.sh && /usr/bin/test ! -L $hd.new/tier-r-ctr.sh && /usr/bin/mv -T $hd.new $hd && /usr/bin/sha256sum $hd/tier-r-ctr.sh; /usr/bin/rm -f $up\"" \
+		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd.new && echo $tag > $hd.new/.owner && /usr/bin/cp -P $up $hd.new/tier-r-ctr.sh && /usr/bin/test ! -L $hd.new/tier-r-ctr.sh && /usr/bin/mv -T --update=none-fail $hd.new $hd && /usr/bin/sha256sum $hd/tier-r-ctr.sh; /usr/bin/rm -f $up\"" \
 		--json </dev/null >"$out" 2>&1
 	landed "$out"
 	ok || {

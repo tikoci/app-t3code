@@ -14,7 +14,7 @@
 # (ospf-start), which ospf-stop ends through its own socket and confirms
 # gone by matching its exact arguments in /proc. ospf-stop and rm-owned
 # report a path pending (exit 1, so teardown keeps its entry) while a step
-# for it still runs, while it has no .owner yet, or while its BIRD runs.
+# for it still runs, or while its BIRD runs.
 #
 #   tier-r-ctr.sh info
 #   tier-r-ctr.sh icmp <peer-ip> <host-ip>
@@ -44,7 +44,8 @@ newdir() {
 		echo "$2 or $2.new exists: not this run's, left alone"
 		exit 3
 	fi
-	echo "$1" >"$2.new/.owner" && mv -T "$2.new" "$2" && owned "$1" "$2" || {
+	# --update=none-fail: refuse an existing destination, even an empty directory
+	echo "$1" >"$2.new/.owner" && mv -T --update=none-fail "$2.new" "$2" && owned "$1" "$2" || {
 		echo "could not publish $2"
 		exit 1
 	}
@@ -71,7 +72,10 @@ procs() {
 		ap=$(awk '$1 == "PPid:" {print $2}' "/proc/$ap/status" 2>/dev/null)
 	done
 	if [ "$3" = bird ]; then
-		e=$(payload_elf bird)
+		# the ELF recorded at launch: $T/bird may point at a newer payload by now
+		e=
+		[ -f "$2/elf" ] && [ ! -L "$2/elf" ] && e=$(cat "$2/elf")
+		[ -n "$e" ] || e=$(payload_elf bird)
 		w1=$(printf '/bin/sh\0%s\0-c\0%s\0-s\0%s\0' "$T/bird" "$2/b.conf" "$2/ctl" | od -An -tx1 -v | tr -d ' \n')
 		w2=$(printf '%s\0-c\0%s\0-s\0%s\0' "$e" "$2/b.conf" "$2/ctl" | od -An -tx1 -v | tr -d ' \n')
 	fi
@@ -102,20 +106,29 @@ settled() {
 	fi
 }
 # sweep_new <tag> <path>: remove <path>.new, the staging directory of a
-# newdir (or of the helper upload) that died before its rename, if it holds
-# nothing but this run's .owner and the helper copy, and no link
+# newdir (or of the helper upload) that died before its rename, only if it
+# is positively this run's (tagged) and holds nothing but .owner and the
+# helper copy, and no link. A .new that died before its tag stays (named in
+# the output); so does anything else. Exit 1 if it can't be inspected.
 sweep_new() {
 	n=$2.new
 	[ -e "$n" ] || [ -L "$n" ] || return 0
-	if [ -d "$n" ] && [ ! -L "$n" ] && { [ ! -e "$n/.owner" ] || [ "$(cat "$n/.owner")" = "$1" ]; } &&
-		[ -z "$(find "$n" -mindepth 1 ! -name .owner ! -name tier-r-ctr.sh -print -quit)" ] &&
-		[ -z "$(find "$n" -mindepth 1 -type l -print -quit)" ]; then
-		rm -rf "$n" && echo "removed $n (unpublished)"
-	else
-		echo "$n is not this run's staging directory: left alone"
+	if tagged "$1" "$n"; then
+		extra=$(find "$n" -mindepth 1 \( -type l -o ! \( -name .owner -o -name tier-r-ctr.sh \) \) -print -quit) || {
+			echo "could not inspect $n"
+			return 1
+		}
+		if [ -z "$extra" ]; then
+			rm -rf "$n" && echo "removed $n (unpublished)"
+			return
+		fi
 	fi
+	echo "$n is not this run's unpublished directory: left alone"
 }
-owned() { [ -d "$2" ] && [ ! -L "$2" ] && [ "$(cat "$2/.owner" 2>/dev/null)" = "$1" ]; }
+# tagged <tag> <dir>: <dir> is a directory (not a link) whose .owner is a
+# regular file (not a link or FIFO) holding <tag>
+tagged() { [ -d "$2" ] && [ ! -L "$2" ] && [ -f "$2/.owner" ] && [ ! -L "$2/.owner" ] && [ "$(cat "$2/.owner")" = "$1" ]; }
+owned() { tagged "$1" "$2"; }
 # payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
 payload_elf() {
 	w=$(readlink -f "$T/$1") || return 1
@@ -270,6 +283,7 @@ protocol device {}
 protocol ospf v2 o7 { ipv4 { import all; export none; }; area 0 { interface "$IF" { type broadcast; }; }; }
 EOF
 	step "BIRD with OSPF on $IF (as $(id -un))"
+	payload_elf bird >"$3/elf" || exit 1 # what ospf-stop matches later
 	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
 	echo "bird exit $?"
 	sleep 2
@@ -293,6 +307,7 @@ protocol ospf v2 o7 {
 }
 EOF
 	step "BIRD with OSPF on $IF and kernel export (as $(id -un))"
+	payload_elf bird >"$3/elf" || exit 1 # what ospf-stop matches later
 	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
 	echo "bird exit $?"
 	sleep 2

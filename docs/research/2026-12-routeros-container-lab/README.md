@@ -622,18 +622,23 @@ Clean-up follows tier U, with a stricter journal:
 - Every RouterOS item is journalled *before* it is added, by a name,
   comment or service name that carries the run's tag. Teardown removes
   exactly the items with that value, then checks that none is left.
-- Container directories are built under a `.new` name, get their
-  `.owner` tag, and only then are renamed into place, so a directory
-  never exists without its tag. Teardown sweeps a `.new` left halfway, but
-  only if it holds nothing but this run's tag and the helper.
+- Container directories are built under a `.new` name and get their
+  `.owner` tag. Only then are they moved into place, with a move that
+  refuses an existing destination. So a directory never exists without
+  its tag. Teardown sweeps a `.new` left halfway only if its `.owner` is a
+  regular file with this run's tag and it holds nothing else but the
+  helper. A `.new` that died before its tag stays, and teardown names it.
 - The helper's hash is checked before it runs.
-- The host marks each container call as in flight until its reply lands.
-  If a reply is lost, teardown first waits 75 s, longer than any step
-  takes. A path stays pending, and keeps its journal entry, while a helper
-  step for it still runs.
-- BIRD is stopped and checked by its exact argv in `/proc`: the wrapper's
-  or the payload binary's `-c <dir>/b.conf -s <dir>/ctl`, compared byte for
-  byte, not by its pid file, which is empty while BIRD starts. A stop
+- The host marks each container call as in flight until a successful
+  reply lands. A call without one is recorded as lost, and a later
+  success doesn't clear that. Teardown then first waits until 75 s after
+  the latest lost call, longer than any step takes. A path stays pending,
+  and keeps its journal entry, while a helper step for it still runs.
+- BIRD is stopped and checked by its exact argv in `/proc`, compared byte
+  for byte. That is the wrapper's, or that of the payload binary recorded
+  when BIRD was launched (`$T/bird` may point at a newer payload later),
+  with `-c <dir>/b.conf -s <dir>/ctl`. BIRD's pid file isn't used: it is
+  empty while BIRD starts. A stop
   counts only once no such process is left, and a directory whose BIRD
   still runs is never removed.
 
