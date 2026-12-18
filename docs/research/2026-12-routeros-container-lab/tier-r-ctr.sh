@@ -11,7 +11,8 @@
 # (README, tier R finding 3). Root writes only into directories it makes
 # during the run, each with the run's tag in .owner; rm-owned and ospf-stop
 # act only on a matching tag. The one long-lived process is root's BIRD
-# (ospf-start), which ospf-stop ends through its own socket.
+# (ospf-start), which ospf-stop ends through its own socket and confirms
+# gone by its pid file; rm-owned won't remove a directory whose BIRD runs.
 #
 #   tier-r-ctr.sh info
 #   tier-r-ctr.sh icmp <peer-ip> <host-ip>
@@ -21,10 +22,10 @@
 #   tier-r-ctr.sh dhcp
 #   tier-r-ctr.sh pppoe
 #   tier-r-ctr.sh syn <ip>...
-#   tier-r-ctr.sh ospf-node <tag> <dir> (as node: BIRD with OSPF in a new <dir>; started, read, stopped)
+#   tier-r-ctr.sh ospf-node <tag> <dir> (as node: BIRD with OSPF in a new <dir>; started, read, ospf-stop)
 #   tier-r-ctr.sh ospf-start <tag> <dir> <ctr-ip>  (as root: BIRD with OSPF and kernel export, left running)
 #   tier-r-ctr.sh ospf-show <dir>
-#   tier-r-ctr.sh ospf-stop <tag> <dir> (as root: ends that BIRD, if <dir> is this run's)
+#   tier-r-ctr.sh ospf-stop <tag> <dir> (ends that BIRD, if <dir> is this run's, and confirms it exited)
 #   tier-r-ctr.sh caps-grant <tag> <rootfs-dir> <data-dir>  (as root: copies with file capabilities)
 #   tier-r-ctr.sh caps-use <rootfs-dir> <data-dir> <host-ip> <host-link-local>  (as node)
 #   tier-r-ctr.sh rm-owned <tag> <path>...
@@ -42,6 +43,15 @@ newdir() {
 		rmdir "$2"
 		exit 1
 	}
+}
+# bird_alive <dir>: the BIRD started in <dir> is still running: its pid file
+# names a live process whose command line has <dir>/b.conf, in this boot
+bird_alive() {
+	[ -f "$1/bird.pid" ] || return 1
+	[ "$(cat "$1/boot" 2>/dev/null)" = "$(cat /proc/sys/kernel/random/boot_id)" ] || return 1
+	bp=$(cat "$1/bird.pid")
+	case "$bp" in "" | *[!0-9]*) return 1 ;; esac
+	tr '\0' ' ' <"/proc/$bp/cmdline" 2>/dev/null | grep -qF "$1/b.conf"
 }
 owned() { [ -d "$2" ] && [ ! -L "$2" ] && [ "$(cat "$2/.owner" 2>/dev/null)" = "$1" ]; }
 # payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
@@ -197,16 +207,14 @@ log "$3/bird.log" all;
 protocol device {}
 protocol ospf v2 o7 { ipv4 { import all; export none; }; area 0 { interface "$IF" { type broadcast; }; }; }
 EOF
+	cat /proc/sys/kernel/random/boot_id >"$3/boot" || exit 1
 	step "BIRD with OSPF on $IF (as $(id -un))"
-	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
+	"$T/bird" -c "$3/b.conf" -s "$3/ctl" -P "$3/bird.pid"
 	echo "bird exit $?"
 	sleep 2
 	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep o7
 	grep -E 'ERR|o7' "$3/bird.log" | cut -d' ' -f3-
-	"$T/birdc" -s "$3/ctl" down >/dev/null 2>&1
-	sleep 1
-	"$T/birdc" -s "$3/ctl" show status >/dev/null 2>&1 && echo "STILL RUNNING: bird" && exit 1
-	echo "bird stopped"
+	sh "$0" ospf-stop "$2" "$3"
 	;;
 ospf-start)
 	# as root: OSPF with the host, and the OSPF routes exported to the
@@ -225,7 +233,7 @@ protocol ospf v2 o7 {
 }
 EOF
 	step "BIRD with OSPF on $IF and kernel export (as $(id -un))"
-	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
+	"$T/bird" -c "$3/b.conf" -s "$3/ctl" -P "$3/bird.pid"
 	echo "bird exit $?"
 	sleep 2
 	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep -E 'o7|k7'
@@ -238,25 +246,35 @@ ospf-show)
 	ip route show proto bird
 	;;
 ospf-stop)
+	# ospf-stop <tag> <dir>: end the BIRD started in <dir> (as the user who
+	# started it) and confirm its process is gone; exit 1 if it isn't
 	owned "$2" "$3" || {
 		echo "$3 is not this run's ($2): left alone"
 		exit 0
 	}
-	if [ "$(cat "$3/boot" 2>/dev/null)" != "$(cat /proc/sys/kernel/random/boot_id)" ]; then
-		echo "the container's kernel restarted since ospf-start: nothing to stop"
-		exit 0
-	fi
-	[ -S "$3/ctl" ] || {
-		echo "no BIRD socket in $3"
+	bird_alive "$3" || {
+		echo "no BIRD running from $3"
 		exit 0
 	}
 	"$T/birdc" -s "$3/ctl" down >/dev/null 2>&1
-	sleep 2
-	if "$T/birdc" -s "$3/ctl" show status >/dev/null 2>&1; then
-		echo "STILL RUNNING: bird"
+	i=0
+	while bird_alive "$3" && [ "$i" -lt 5 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if bird_alive "$3"; then
+		kill -TERM "$(cat "$3/bird.pid")"
+		sleep 2
+	fi
+	if bird_alive "$3"; then
+		echo "STILL RUNNING: bird ($(cat "$3/bird.pid"))"
 		exit 1
 	fi
-	echo "bird stopped; kernel routes left: $(ip route show proto bird | wc -l)"
+	if r=$(ip route show proto bird); then
+		echo "bird stopped; kernel routes left: $(printf '%s' "$r" | grep -c .)"
+	else
+		echo "bird stopped; kernel routes: could not read"
+	fi
 	;;
 caps-grant)
 	# as root: copies of image and payload tools with file capabilities, on
@@ -311,6 +329,9 @@ rm-owned)
 	for f in "$@"; do
 		if [ ! -e "$f" ] && [ ! -L "$f" ]; then
 			echo "absent: $f"
+		elif owned "$tag" "$f" && bird_alive "$f"; then
+			echo "BIRD still running from $f: not removing it"
+			exit 1
 		elif owned "$tag" "$f"; then
 			rm -rf "$f" && echo "removed $f" || exit 1
 		elif [ -f "$f" ] && [ ! -L "$f" ] && case ${f##*/} in *"$tag"*) true ;; *) false ;; esac; then
@@ -321,7 +342,7 @@ rm-owned)
 	done
 	;;
 *)
-	sed -n '2,36p' "$0"
+	sed -n '2,32p' "$0"
 	exit 2
 	;;
 esac

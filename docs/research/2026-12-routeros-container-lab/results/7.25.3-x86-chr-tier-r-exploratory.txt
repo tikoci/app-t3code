@@ -12,8 +12,8 @@
 # probe's caps-grant). Then, on the host:
 up016> /container/stop [find where name=app-t3code]
 true
-# 40 s later the enabled app had restarted its container (phase 2, finding on
-# restart:), and as node:
+# 40 s later the enabled app had restarted its container (phase 2: an enabled
+# app restarts its container after /container/stop), and as node:
 $ getcap /opt/lab7cap/*
 /opt/lab7cap/arping cap_net_raw=ep
 /opt/lab7cap/ping cap_net_raw=ep
@@ -59,6 +59,7 @@ $ centrs execute --help | grep -- --via
   --via <native-api|rest-api|ssh|mac-telnet> Pin the protocol selector; no silent downgrade when set. A bare MAC target defaults to mac-telnet.
 
 ## 5. rdisc6 got no Router Advertisement (as root)
+# Command: rdisc6 -1 -r1 -w1000 veth-app-t3code (one solicitation, wait 1000 ms)
 -- rdisc6
 Timed out.
 No response.
@@ -71,7 +72,7 @@ up016> print /ipv6/nd
 ## 6. The same results the probe repeats, first seen interactively
 # - as node: mtr (via mtr-packet's file capability) reached the peer; ping,
 #   traceroute -I, arping, tcpdump -i, ndisc6, rdisc6 were refused
-# - as root: all of those worked
+# - as root: all of those worked except rdisc6, which got no answer (block 5)
 # - LLDP from root and MNDP from node made the host list the container
 #   ("discovered-by":"lldp,mndp")
 # - OSPF: BIRD as node declared the interface a stub ("Socket error: socket:

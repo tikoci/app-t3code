@@ -1,14 +1,14 @@
 # RouterOS 7.25.3 x86 CHRs, 2026-12-18: #7 phase 3, tier R (raw sockets)
-# Output of `sh tier-r.sh run` (first scripted run), the committed scripts unchanged:
-#   sha256 tier-r.sh     390e99aed5be71e7acc4bc6585f9e59b6d73a052a2c7dd3791ec4279280231dc
-#   sha256 tier-r-ctr.sh 76d8fc1fb5512ba200bb0e2e51cd7ec96750d73eb3888173c7e475ff5820c59b
+# Output of `sh tier-r.sh run` (run 2, after review), the committed scripts unchanged:
+#   sha256 tier-r.sh     9d217ac99785fde647b921f4bb88e7c308f1199397766b3896c59ecae3375c13
+#   sha256 tier-r-ctr.sh 7bb548147bd8e75f6a29bf17e85a358cee4f187f4c39a3a80a72092b5c4a0214
 # Host up016 runs app-t3code 0.1.16-app.253; peer7 is a second CHR on a quickchr
 # socket:: link. Container commands run as node (uid 1000, CapEff 0) unless
 # marked user=root. "hostname> cmd" lines are RouterOS commands through centrs,
 # followed by the result: "" or {} for an empty reply, "*N" for a new item's id.
 # Normalised: trailing spaces removed from lines (BIRD and nmap pad their output).
 
-## tier R on up016 (host) and peer7 (peer), 2026-12-18T22:36Z
+## tier R on up016 (host) and peer7 (peer), 2026-12-18T22:45Z
 up016> print /system/resource
 {"version":"7.25.3","architecture-name":"x86_64","board-name":"CHR QEMU Standard PC (i440FX + PIIX, 1996)"}
 peer7> print /system/resource
@@ -50,8 +50,8 @@ Nmap version 7.95 ( https://nmap.org )
 /data ext4 rw,nosuid,nodev,relatime
 
 --- this script: root's copy, in a directory root made, hash checked by tier-r.sh
-drwxr-xr-x 2 0 0  4096 Dec 18 22:36 /tmp/tier-r-179763337425515
--rw-r--r-- 1 0 0 12896 Dec 18 22:36 /tmp/tier-r-179763337425515/tier-r-ctr.sh
+drwxr-xr-x 2 0 0  4096 Dec 18 22:45 /tmp/tier-r-179763394119682
+-rw-r--r-- 1 0 0 13702 Dec 18 22:45 /tmp/tier-r-179763394119682/tier-r-ctr.sh
 app-t3code user=root$ tier-r-ctr.sh info
 
 --- who and what
@@ -84,8 +84,8 @@ Nmap version 7.95 ( https://nmap.org )
 /data ext4 rw,nosuid,nodev,relatime
 
 --- this script: root's copy, in a directory root made, hash checked by tier-r.sh
-drwxr-xr-x 2 0 0  4096 Dec 18 22:36 /tmp/tier-r-179763337425515
--rw-r--r-- 1 0 0 12896 Dec 18 22:36 /tmp/tier-r-179763337425515/tier-r-ctr.sh
+drwxr-xr-x 2 0 0  4096 Dec 18 22:45 /tmp/tier-r-179763394119682
+-rw-r--r-- 1 0 0 13702 Dec 18 22:45 /tmp/tier-r-179763394119682/tier-r-ctr.sh
 
 ## ICMP: ping, traceroute, mtr
 app-t3code$ tier-r-ctr.sh icmp 172.31.77.2 172.18.0.1
@@ -105,33 +105,33 @@ socket: Operation not permitted
 --- mtr to the peer (mtr-packet has cap_net_raw=ep)
 HOST: up016                       Loss%   Snt   Last   Avg  Best  Wrst StDev
   1.|-- 172.18.0.1                 0.0%     2    0.1   0.1   0.1   0.1   0.0
-  2.|-- 172.31.77.2                0.0%     2    0.6   0.6   0.6   0.6   0.0
+  2.|-- 172.31.77.2                0.0%     2    0.5   0.5   0.5   0.5   0.0
 
 --- ping the host
 ping: => missing cap_net_raw+p capability or setuid?
 app-t3code user=root$ tier-r-ctr.sh icmp 172.31.77.2 172.18.0.1
 
 --- ping the peer (iputils, as root)
-2 packets transmitted, 2 received, 0% packet loss, time 1025ms
-rtt min/avg/max/mdev = 0.480/0.508/0.536/0.028 ms
+2 packets transmitted, 2 received, 0% packet loss, time 1035ms
+rtt min/avg/max/mdev = 0.412/0.444/0.477/0.032 ms
 
 --- traceroute -I (ICMP) to the peer
 traceroute to 172.31.77.2 (172.31.77.2), 30 hops max, 60 byte packets
- 1  172.18.0.1  0.021 ms
- 2  172.31.77.2  0.287 ms
+ 1  172.18.0.1  0.033 ms
+ 2  172.31.77.2  0.306 ms
 
 --- traceroute -T (TCP SYN) to the peer's 80
 traceroute to 172.31.77.2 (172.31.77.2), 30 hops max, 60 byte packets
- 1  172.18.0.1  0.018 ms
- 2  172.31.77.2  0.363 ms
+ 1  172.18.0.1  0.030 ms
+ 2  172.31.77.2  0.273 ms
 
 --- mtr to the peer (mtr-packet has cap_net_raw=ep)
 HOST: up016                       Loss%   Snt   Last   Avg  Best  Wrst StDev
   1.|-- 172.18.0.1                 0.0%     2    0.1   0.1   0.1   0.1   0.0
-  2.|-- 172.31.77.2                0.0%     2    0.4   0.5   0.4   0.5   0.1
+  2.|-- 172.31.77.2                0.0%     2    0.5   0.5   0.5   0.5   0.0
 
 --- ping the host
-rtt min/avg/max/mdev = 0.037/0.037/0.037/0.000 ms
+rtt min/avg/max/mdev = 0.045/0.045/0.045/0.000 ms
 
 ## ARP and IPv6 ND toward the host
 app-t3code$ tier-r-ctr.sh l2 172.18.0.1 fe80::62b4:42ff:fe2f:566d
@@ -185,14 +185,14 @@ app-t3code user=root$ tier-r-ctr.sh syn 172.18.0.1 172.31.77.2
 8728/tcp open   unknown
 
 ## live capture of what the host announces on internal (as root; as node first, refused)
-app-t3code$ tier-r-ctr.sh capture 179763337425515 /tmp/lab7cap-n-179763337425515
+app-t3code$ tier-r-ctr.sh capture 179763394119682 /tmp/lab7cap-n-179763394119682
 
 --- tcpdump -i veth-app-t3code (as node): multicast and broadcast, 32 s
 tcpdump: veth-app-t3code: You don't have permission to perform this capture on that device
 (socket: Operation not permitted)
 
 --- what the host announced (tshark -r)
-app-t3code user=root$ tier-r-ctr.sh capture 179763337425515 /tmp/lab7cap-179763337425515
+app-t3code user=root$ tier-r-ctr.sh capture 179763394119682 /tmp/lab7cap-179763394119682
 
 --- tcpdump -i veth-app-t3code (as root): multicast and broadcast, 32 s
 3 packets received by filter
@@ -206,27 +206,27 @@ up016	veth-app-t3code
 up016	MikroTik
 
 ## the container announces itself: MNDP (UDP) as node, LLDP (raw) as node and as root
-app-t3code$ tier-r-ctr.sh announce mndp lab7-mndp-179763337425515
+app-t3code$ tier-r-ctr.sh announce mndp lab7-mndp-179763394119682
 
---- mndp announcement as node, identity lab7-mndp-179763337425515
+--- mndp announcement as node, identity lab7-mndp-179763394119682
 mndp sent 89 bytes
-app-t3code$ tier-r-ctr.sh announce lldp lab7-lldp-node-179763337425515
+app-t3code$ tier-r-ctr.sh announce lldp lab7-lldp-node-179763394119682
 
---- lldp announcement as node, identity lab7-lldp-node-179763337425515
+--- lldp announcement as node, identity lab7-lldp-node-179763394119682
 PermissionError: [Errno 1] Operation not permitted
-app-t3code user=root$ tier-r-ctr.sh announce lldp lab7-lldp-root-179763337425515
+app-t3code user=root$ tier-r-ctr.sh announce lldp lab7-lldp-root-179763394119682
 
---- lldp announcement as root, identity lab7-lldp-root-179763337425515
+--- lldp announcement as root, identity lab7-lldp-root-179763394119682
 lldp sent 118 bytes
 up016> print /ip/neighbor
-{"interface":"veth-app-t3code,internal","identity":"lab7-lldp-root-179763337425515","platform":"Linux","system-description":"app-t3code tier R probe","discovered-by":"lldp,mndp"}
+{"interface":"veth-app-t3code,internal","identity":"lab7-lldp-root-179763394119682","platform":"Linux","system-description":"app-t3code tier R probe","discovered-by":"lldp,mndp"}
 
 ## DHCP discover against a server on internal (discover only: no lease is made)
-up016> /ip/pool/add name=lab7p-179763337425515 ranges=172.18.0.200-172.18.0.210 comment=lab7-179763337425515
-"*2"
-up016> /ip/dhcp-server/add name=lab7d-179763337425515 interface=internal address-pool=lab7p-179763337425515 lease-time=10m comment=lab7-179763337425515
+up016> /ip/pool/add name=lab7p-179763394119682 ranges=172.18.0.200-172.18.0.210 comment=lab7-179763394119682
+"*3"
+up016> /ip/dhcp-server/add name=lab7d-179763394119682 interface=internal address-pool=lab7p-179763394119682 lease-time=10m comment=lab7-179763394119682
 "*1"
-up016> /ip/dhcp-server/network/add address=172.18.0.0/24 gateway=172.18.0.1 comment=lab7-179763337425515
+up016> /ip/dhcp-server/network/add address=172.18.0.0/24 gateway=172.18.0.1 comment=lab7-179763394119682
 "*1"
 app-t3code$ tier-r-ctr.sh dhcp
 
@@ -248,7 +248,7 @@ Pre-scan script results:
 |_    Server Identifier: 172.18.0.1
 
 ## PPPoE discovery against a server on internal
-up016> /interface/pppoe-server/server/add interface=internal service-name=lab7-179763337425515 disabled=no
+up016> /interface/pppoe-server/server/add interface=internal service-name=lab7-179763394119682 disabled=no
 "*1"
 app-t3code$ tier-r-ctr.sh pppoe
 
@@ -263,7 +263,7 @@ app-t3code user=root$ tier-r-ctr.sh pppoe
 
 --- PPPoE PADI from python3 (as root)
 PADI sent
-PADO {'from': '60:b4:42:2f:56:6d', 'service': ['', 'lab7-179763337425515'], 'ac-name': ['up016']}
+PADO {'from': '60:b4:42:2f:56:6d', 'service': ['', 'lab7-179763394119682'], 'ac-name': ['up016']}
 
 --- nmap --script broadcast-pppoe-discover
 NSE: Starting broadcast-pppoe-discover.
@@ -271,46 +271,50 @@ NSE: broadcast-pppoe-discover threw an error!
 ...3b935c96b504/root/usr/bin/../share/nmap/nselib/pppoe.lua:489: bad argument #2 to 'unpack' (data string too short)
 
 ## OSPF: BIRD in the container, the host on internal and ether2, the peer on ether2
-peer7> /ip/route/add dst-address=10.77.77.0/24 blackhole comment=lab7-179763337425515
+peer7> /interface/bridge/add name=lab7lo-179763394119682 protocol-mode=none comment=lab7-179763394119682
+"*4"
+peer7> /ip/address/add address=10.77.77.1/24 interface=lab7lo-179763394119682 comment=lab7-179763394119682
+"*4"
+up016> /routing/ospf/instance/add name=o16-179763394119682 version=2 router-id=172.18.0.1 comment=lab7-179763394119682
+"*2"
+up016> /routing/ospf/area/add name=a16-179763394119682 instance=o16-179763394119682 area-id=0.0.0.0 comment=lab7-179763394119682
+"*3"
+up016> /routing/ospf/interface-template/add area=a16-179763394119682 interfaces=internal,ether2 type=broadcast comment=lab7-179763394119682
+"*3"
+peer7> /routing/ospf/instance/add name=o7-179763394119682 version=2 router-id=172.31.77.2 comment=lab7-179763394119682
+"*2"
+peer7> /routing/ospf/area/add name=a7-179763394119682 instance=o7-179763394119682 area-id=0.0.0.0 comment=lab7-179763394119682
+"*3"
+peer7> /routing/ospf/interface-template/add area=a7-179763394119682 interfaces=ether2 type=broadcast comment=lab7-179763394119682
+"*3"
+peer7> /routing/ospf/interface-template/add area=a7-179763394119682 interfaces=lab7lo-179763394119682 passive comment=lab7-179763394119682-lo
 ""
-up016> /routing/ospf/instance/add name=o16-179763337425515 version=2 router-id=172.18.0.1 comment=lab7-179763337425515
-"*1"
-up016> /routing/ospf/area/add name=a16-179763337425515 instance=o16-179763337425515 area-id=0.0.0.0 comment=lab7-179763337425515
-"*2"
-up016> /routing/ospf/interface-template/add area=a16-179763337425515 interfaces=internal,ether2 type=broadcast comment=lab7-179763337425515
-"*2"
-peer7> /routing/ospf/instance/add name=o7-179763337425515 version=2 router-id=172.31.77.2 redistribute=static comment=lab7-179763337425515
-"*1"
-peer7> /routing/ospf/area/add name=a7-179763337425515 instance=o7-179763337425515 area-id=0.0.0.0 comment=lab7-179763337425515
-"*2"
-peer7> /routing/ospf/interface-template/add area=a7-179763337425515 interfaces=ether2 type=broadcast comment=lab7-179763337425515
-"*2"
-app-t3code$ tier-r-ctr.sh ospf-node 179763337425515 /tmp/lab7ospf-n-179763337425515
+app-t3code$ tier-r-ctr.sh ospf-node 179763394119682 /tmp/lab7ospf-n-179763394119682
 
 --- BIRD with OSPF on veth-app-t3code (as node)
 bird exit 0
-o7         OSPF       master4    up     22:37:32.761  Alone
+o7         OSPF       master4    up     22:47:00.160  Alone
 <ERR> o7: Socket error: socket: Operation not permitted
 <ERR> o7: Cannot open socket for veth-app-t3code, declaring as stub
-bird stopped
-app-t3code user=root$ tier-r-ctr.sh ospf-start 179763337425515 /tmp/lab7ospf-179763337425515 172.18.0.2
+bird stopped; kernel routes left: 0
+app-t3code user=root$ tier-r-ctr.sh ospf-start 179763394119682 /tmp/lab7ospf-179763394119682 172.18.0.2
 
 --- BIRD with OSPF on veth-app-t3code and kernel export (as root)
 bird exit 0
-k7         Kernel     master4    up     22:37:36.077
-o7         OSPF       master4    up     22:37:36.077  Alone
+k7         Kernel     master4    up     22:47:02.466
+o7         OSPF       master4    up     22:47:02.466  Alone
 waiting 55 s for the adjacencies (broadcast wait time 40 s)
-app-t3code user=root$ tier-r-ctr.sh ospf-show /tmp/lab7ospf-179763337425515
+app-t3code user=root$ tier-r-ctr.sh ospf-show /tmp/lab7ospf-179763394119682
 
 --- BIRD: OSPF neighbours and routes
-172.18.0.1  	128	Full/DR   	38.372	veth-app-t3code 172.18.0.1
+172.18.0.1  	128	Full/DR   	39.139	veth-app-t3code 172.18.0.1
 Table master4:
-172.18.0.0/24        unicast [o7 22:38:16.177] * I (150/10) [172.18.0.1]
+172.18.0.0/24        unicast [o7 22:47:42.567] * I (150/10) [172.18.0.1]
 	dev veth-app-t3code
-10.88.88.0/24        blackhole [s7 22:37:36.077] * (200)
-10.77.77.0/24        unicast [o7 22:38:23.178] * E1 (150/12) [172.31.77.2]
+10.88.88.0/24        blackhole [s7 22:47:02.466] * (200)
+10.77.77.0/24        unicast [o7 22:47:45.568] * I (150/12) [172.31.77.2]
 	via 172.18.0.1 on veth-app-t3code
-172.31.77.0/24       unicast [o7 22:38:23.178] * I (150/11) [172.31.77.2]
+172.31.77.0/24       unicast [o7 22:47:44.568] * I (150/11) [172.31.77.2]
 	via 172.18.0.1 on veth-app-t3code
 
 --- the container's kernel table (proto bird)
@@ -328,11 +332,11 @@ peer7> print /routing/ospf/neighbor
 peer7> print /ip/route
 {"dst-address":"10.88.88.0/24","gateway":"172.31.77.1%ether2","active":"true"}
 {"dst-address":"172.18.0.0/24","gateway":"172.31.77.1%ether2","active":null}
-app-t3code user=root$ tier-r-ctr.sh ospf-stop 179763337425515 /tmp/lab7ospf-179763337425515
+app-t3code user=root$ tier-r-ctr.sh ospf-stop 179763394119682 /tmp/lab7ospf-179763394119682
 bird stopped; kernel routes left: 0
 
 ## file capabilities: root grants copies once, node uses them
-app-t3code user=root$ tier-r-ctr.sh caps-grant 179763337425515 /opt/lab7caps-179763337425515 /data/lab7caps-179763337425515
+app-t3code user=root$ tier-r-ctr.sh caps-grant 179763394119682 /opt/lab7caps-179763394119682 /data/lab7caps-179763394119682
 
 --- copies with file capabilities (as root)
 <rootfs>/arp-scan cap_net_admin,cap_net_raw=ep
@@ -347,19 +351,19 @@ tcpdump
 arp-scan
 ndisc6
 arping    libnet.so.1
-app-t3code$ tier-r-ctr.sh caps-use /opt/lab7caps-179763337425515 /data/lab7caps-179763337425515 172.18.0.1 fe80::62b4:42ff:fe2f:566d
+app-t3code$ tier-r-ctr.sh caps-use /opt/lab7caps-179763394119682 /data/lab7caps-179763394119682 172.18.0.1 fe80::62b4:42ff:fe2f:566d
 
 --- as node: the capability set is unchanged
 CapEff: 0000000000000000
 
 --- ping, rootfs copy
-rtt min/avg/max/mdev = 0.039/0.039/0.039/0.000 ms
+rtt min/avg/max/mdev = 0.037/0.037/0.037/0.000 ms
 
 --- ping, /data copy (nosuid)
-/data/lab7caps-179763337425515/ping: => missing cap_net_raw+p capability or setuid?
+/data/lab7caps-179763394119682/ping: => missing cap_net_raw+p capability or setuid?
 
 --- tcpdump, rootfs copy (5 s)
-2 packets received by filter
+0 packets received by filter
 0 packets dropped by kernel
 
 --- arp-scan, rootfs copy
@@ -369,48 +373,54 @@ rtt min/avg/max/mdev = 0.039/0.039/0.039/0.000 ms
  from fe80::62b4:42ff:fe2f:566d
 
 --- arping, rootfs copy, with LD_LIBRARY_PATH set to its payload's libraries
-/opt/lab7caps-179763337425515/arping: error while loading shared libraries: libnet.so.1: cannot open shared object file: No such file or directory
+/opt/lab7caps-179763394119682/arping: error while loading shared libraries: libnet.so.1: cannot open shared object file: No such file or directory
 
 ## teardown (undo /home/amm0bot/.local/state/tier-r/up016-peer7.state, last first)
-app-t3code user=root$ tier-r-ctr.sh rm-owned 179763337425515 /opt/lab7caps-179763337425515 /data/lab7caps-179763337425515
-removed /opt/lab7caps-179763337425515
-removed /data/lab7caps-179763337425515
-app-t3code user=root$ tier-r-ctr.sh ospf-stop 179763337425515 /tmp/lab7ospf-179763337425515
-no BIRD socket in /tmp/lab7ospf-179763337425515
-app-t3code user=root$ tier-r-ctr.sh rm-owned 179763337425515 /tmp/lab7ospf-179763337425515
-removed /tmp/lab7ospf-179763337425515
-app-t3code$ tier-r-ctr.sh rm-owned 179763337425515 /tmp/lab7ospf-n-179763337425515
-removed /tmp/lab7ospf-n-179763337425515
-peer7> /routing/ospf/interface-template/remove *2
+app-t3code user=root$ tier-r-ctr.sh rm-owned 179763394119682 /opt/lab7caps-179763394119682 /data/lab7caps-179763394119682
+removed /opt/lab7caps-179763394119682
+removed /data/lab7caps-179763394119682
+app-t3code user=root$ tier-r-ctr.sh ospf-stop 179763394119682 /tmp/lab7ospf-179763394119682
+no BIRD running from /tmp/lab7ospf-179763394119682
+app-t3code user=root$ tier-r-ctr.sh rm-owned 179763394119682 /tmp/lab7ospf-179763394119682
+removed /tmp/lab7ospf-179763394119682
+app-t3code$ tier-r-ctr.sh ospf-stop 179763394119682 /tmp/lab7ospf-n-179763394119682
+no BIRD running from /tmp/lab7ospf-n-179763394119682
+app-t3code$ tier-r-ctr.sh rm-owned 179763394119682 /tmp/lab7ospf-n-179763394119682
+removed /tmp/lab7ospf-n-179763394119682
+peer7> /routing/ospf/interface-template/remove [find where comment="lab7-179763394119682-lo"]
 ""
-peer7> /routing/ospf/area/remove *2
+peer7> /routing/ospf/interface-template/remove [find where comment="lab7-179763394119682"]
 ""
-peer7> /routing/ospf/instance/remove *1
+peer7> /routing/ospf/area/remove [find where name="a7-179763394119682"]
 ""
-up016> /routing/ospf/interface-template/remove *2
+peer7> /routing/ospf/instance/remove [find where name="o7-179763394119682"]
 ""
-up016> /routing/ospf/area/remove *2
+up016> /routing/ospf/interface-template/remove [find where comment="lab7-179763394119682"]
 ""
-up016> /routing/ospf/instance/remove *1
+up016> /routing/ospf/area/remove [find where name="a16-179763394119682"]
 ""
-peer7> /ip/route/remove *80000005
+up016> /routing/ospf/instance/remove [find where name="o16-179763394119682"]
 ""
-up016> /interface/pppoe-server/server/remove *1
+peer7> /ip/address/remove [find where comment="lab7-179763394119682"]
 ""
-up016> /ip/dhcp-server/network/remove *1
+peer7> /interface/bridge/remove [find where name="lab7lo-179763394119682"]
 ""
-up016> /ip/dhcp-server/remove *1
+up016> /interface/pppoe-server/server/remove [find where service-name="lab7-179763394119682"]
 ""
-up016> /ip/pool/remove *2
+up016> /ip/dhcp-server/network/remove [find where comment="lab7-179763394119682"]
 ""
-app-t3code user=root$ tier-r-ctr.sh rm-owned 179763337425515 /tmp/lab7cap-179763337425515
-removed /tmp/lab7cap-179763337425515
-app-t3code$ tier-r-ctr.sh rm-owned 179763337425515 /tmp/lab7cap-n-179763337425515
-removed /tmp/lab7cap-n-179763337425515
-app-t3code user=root$ tier-r-ctr.sh rm-owned 179763337425515 /tmp/tier-r-up-179763337425515.sh /tmp/tier-r-179763337425515
-absent: /tmp/tier-r-up-179763337425515.sh
-removed /tmp/tier-r-179763337425515
-app-t3code user=root$ tier-r-ctr.sh rm-owned 179763337425515-td /tmp/tier-r-up-179763337425515-td.sh /tmp/tier-r-179763337425515-td
-absent: /tmp/tier-r-up-179763337425515-td.sh
-removed /tmp/tier-r-179763337425515-td
+up016> /ip/dhcp-server/remove [find where comment="lab7-179763394119682"]
+""
+up016> /ip/pool/remove [find where comment="lab7-179763394119682"]
+""
+app-t3code user=root$ tier-r-ctr.sh rm-owned 179763394119682 /tmp/lab7cap-179763394119682
+removed /tmp/lab7cap-179763394119682
+app-t3code$ tier-r-ctr.sh rm-owned 179763394119682 /tmp/lab7cap-n-179763394119682
+removed /tmp/lab7cap-n-179763394119682
+app-t3code user=root$ tier-r-ctr.sh rm-owned 179763394119682 /tmp/tier-r-up-179763394119682.sh /tmp/tier-r-179763394119682
+absent: /tmp/tier-r-up-179763394119682.sh
+removed /tmp/tier-r-179763394119682
+app-t3code user=root$ tier-r-ctr.sh rm-owned 179763394119682-td /tmp/tier-r-up-179763394119682-td.sh /tmp/tier-r-179763394119682-td
+absent: /tmp/tier-r-up-179763394119682-td.sh
+removed /tmp/tier-r-179763394119682-td
 teardown complete

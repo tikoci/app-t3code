@@ -12,9 +12,18 @@
 # socket:: link, the host running the app, link addresses and the peer's
 # route back to the app network.
 #
-# Clean-up is tier-u.sh's: `run` records every item it adds (by RouterOS id
-# or by a name or comment it chose), every setting it changes (with its value
-# before) and every directory it makes in the container, in $STATE (in a
+# Run it only on throwaway lab routers and an app home you don't mind trusting
+# to root: root in the container runs (and, for the file-capability test,
+# copies) payload tools from /data, which node owns, so whatever node left
+# there runs as root (README, tier R finding 3). The DHCP and PPPoE servers it
+# adds answer on the host's whole app bridge ($BR) while they exist; the run
+# stops first if that bridge already has a DHCP server, a DHCP network for
+# 172.18.0.0/24 or a PPPoE server, or if either router has an OSPF instance.
+#
+# Clean-up follows tier-u.sh: `run` records every RouterOS item before it
+# adds it, by a name, comment or service name that carries the run's tag
+# (teardown removes exactly the items with that value and checks none is
+# left), and every directory it makes in the container, in $STATE (in a
 # private directory), and undoes exactly those at the end, also on an error
 # or an interrupt. Container directories carry the run's tag in a .owner
 # file and are removed only if it matches. Teardown keeps the entries it
@@ -57,24 +66,17 @@ get() { # get <router> <path> <jq filter>
 	centrs retrieve --quickchr "$1" "$2" --format json </dev/null 2>&1 |
 		jq -c ".data | if type==\"array\" then .[] else . end | $3"
 }
-# add <router> <menu> <args>: add an item, record its id for teardown; stop on failure
+# add <router> <menu> <key> <args>: journal the item by <key>'s value in
+# <args> (it must carry the run's tag), then add it; stop on failure. Teardown
+# removes exactly the items whose <key> has that value, and checks none is left.
 add() {
-	printf '%s> %s/add %s\n' "$1" "$2" "$3"
-	ex "$1" "$2/add $3"
+	v=$(printf '%s\n' "$4" | tr ' ' '\n' | sed -n "s/^$3=//p")
+	case "$v" in *"$tag"*) ;; *) die "add $2: $3 has no run tag" ;; esac
+	jr "$1 rmby $2 $3 $v"
+	printf '%s> %s/add %s\n' "$1" "$2" "$4"
+	ex "$1" "$2/add $4"
 	show
 	ok || die "$2/add failed on $1"
-	id=$(jq -r '.data.ret // empty' "$out")
-	if [ -z "$id" ]; then
-		k=comment
-		v=$(printf '%s\n' "$3" | tr ' ' '\n' | sed -n 's/^comment=//p')
-		[ -z "$v" ] && k=name && v=$(printf '%s\n' "$3" | tr ' ' '\n' | sed -n 's/^name=//p')
-		retr "$1" "$2"
-		id=$(jq -r --arg k "$k" --arg v "$v" '[.data[]? | select(.[$k]==$v) | .".id"] | last // empty' "$out")
-	fi
-	case "$id" in
-	\**) jr "$1 rm $2 $id" ;;
-	*) die "no id from $2/add on $1" ;;
-	esac
 }
 # ctr [root] <subcommand> [args]: tier-r-ctr.sh in the container (tier-u.sh's
 # ctr: base64 reply, status as the last line; 254 = undecodable, 255 = no reply)
@@ -135,14 +137,21 @@ upload_ctr() {
 }
 undo() {
 	case "$2" in
-	ctrospf) # rest: <tag> <dir>
-		helper && ctr root ospf-stop $3 ;;
+	ctrospf) # rest: <user> <tag> <dir>
+		helper || return 1
+		if [ "${3%% *}" = root ]; then ctr root ospf-stop ${3#* }; else ctr ospf-stop ${3#* }; fi ;;
 	ctrrm) # rest: <user> <tag> <path>...
 		helper || return 1
 		if [ "${3%% *}" = root ]; then ctr root rm-owned ${3#* }; else ctr rm-owned ${3#* }; fi ;;
-	rm) # rest: <menu> <id>; an item already gone counts as removed
-		ros "$1" "${3% *}/remove ${3##* }"
-		ok || jq -e '.error.summary // "" | test("no such item")' "$out" >/dev/null ;;
+	rmby) # rest: <menu> <key> <value>: remove the items whose <key> is <value>, then check
+		set -- "$1" $3
+		ros "$1" "$2/remove [find where $3=\"$4\"]"
+		ok || return 1
+		n=$(count "$1" "$2" ".\"$3\"==\"$4\"") || return 1
+		[ "$n" = 0 ] || {
+			echo "$1: $n item(s) in $2 with $3=$4 left"
+			return 1
+		} ;;
 	cmd)
 		ros "$1" "$3"
 		ok ;;
@@ -216,12 +225,17 @@ private_state() {
 	exec 9>"$SD/$H-$P.lock" || die "could not open the lock"
 	flock -n 9 || die "another run or teardown for $H and $P is going on"
 }
-# none <router> <menu> <jq filter>: stop if a matching item already exists
-none() {
+# count <router> <menu> <jq filter>: how many items match; fails unless the
+# reply is a list (an empty menu is []), so a failed read never counts as 0
+count() {
 	retr "$1" "$2"
-	ok || die "could not read $2 on $1"
-	jq -e ".data[]? | select($3)" "$out" >/dev/null && die "$2 on $1 already has an item matching $3: not touching it"
-	return 0
+	ok || return 1
+	jq -e "if (.data | type) == \"array\" then [.data[] | select($3)] | length else error(\"not a list\") end" "$out" 2>/dev/null
+}
+# none <router> <menu> <jq filter>: stop unless the menu is read and nothing matches
+none() {
+	n=$(count "$1" "$2" "$3") || die "could not read $2 on $1"
+	[ "$n" = 0 ] || die "$2 on $1 already has $n item(s) matching $3: not touching it"
 }
 
 case "${1:-run}" in
@@ -233,7 +247,7 @@ teardown)
 	;;
 run) ;;
 *)
-	sed -n '2,25p' "$0"
+	sed -n '2,33p' "$0"
 	exit 2
 	;;
 esac
@@ -254,6 +268,7 @@ echo "$H: $BR link-local $H_LL"
 # The host's OSPF, DHCP and PPPoE must be this run's alone.
 for r in "$H" "$P"; do none "$r" /routing/ospf/instance 'true'; done
 none "$H" /ip/dhcp-server "(.interface==\"$BR\")"
+none "$H" /ip/dhcp-server/network '(.address=="172.18.0.0/24")'
 none "$H" /interface/pppoe-server/server "(.interface==\"$BR\")"
 
 upload_ctr "$STATE" || die "tier-r-ctr.sh: upload or check failed"
@@ -284,27 +299,34 @@ sleep 2
 get "$H" /ip/neighbor "select(.address==\"$C_IP\") | {interface, identity, platform, \"system-description\", \"discovered-by\"}"
 
 say "DHCP discover against a server on $BR (discover only: no lease is made)"
-add "$H" /ip/pool "name=lab7p-$tag ranges=172.18.0.200-172.18.0.210 comment=lab7-$tag"
-add "$H" /ip/dhcp-server "name=lab7d-$tag interface=$BR address-pool=lab7p-$tag lease-time=10m comment=lab7-$tag"
-add "$H" /ip/dhcp-server/network "address=172.18.0.0/24 gateway=$H_IP comment=lab7-$tag"
+add "$H" /ip/pool comment "name=lab7p-$tag ranges=172.18.0.200-172.18.0.210 comment=lab7-$tag"
+add "$H" /ip/dhcp-server comment "name=lab7d-$tag interface=$BR address-pool=lab7p-$tag lease-time=10m comment=lab7-$tag"
+add "$H" /ip/dhcp-server/network comment "address=172.18.0.0/24 gateway=$H_IP comment=lab7-$tag"
 both dhcp
 
 say "PPPoE discovery against a server on $BR"
-add "$H" /interface/pppoe-server/server "interface=$BR service-name=lab7-$tag disabled=no"
+add "$H" /interface/pppoe-server/server service-name "interface=$BR service-name=lab7-$tag disabled=no"
 both pppoe
 
 say "OSPF: BIRD in the container, the host on $BR and ether2, the peer on ether2"
-add "$P" /ip/route "dst-address=10.77.77.0/24 blackhole comment=lab7-$tag"
-add "$H" /routing/ospf/instance "name=o16-$tag version=2 router-id=$H_IP comment=lab7-$tag"
-add "$H" /routing/ospf/area "name=a16-$tag instance=o16-$tag area-id=0.0.0.0 comment=lab7-$tag"
-add "$H" /routing/ospf/interface-template "area=a16-$tag interfaces=$BR,ether2 type=broadcast comment=lab7-$tag"
-add "$P" /routing/ospf/instance "name=o7-$tag version=2 router-id=$P_IP redistribute=static comment=lab7-$tag"
-add "$P" /routing/ospf/area "name=a7-$tag instance=o7-$tag area-id=0.0.0.0 comment=lab7-$tag"
-add "$P" /routing/ospf/interface-template "area=a7-$tag interfaces=ether2 type=broadcast comment=lab7-$tag"
+# The peer's fixture prefix sits on a loopback bridge, a passive interface
+# in the area: OSPF carries it without redistributing any other route.
+add "$P" /interface/bridge name "name=lab7lo-$tag protocol-mode=none comment=lab7-$tag"
+add "$P" /ip/address comment "address=10.77.77.1/24 interface=lab7lo-$tag comment=lab7-$tag"
+add "$H" /routing/ospf/instance name "name=o16-$tag version=2 router-id=$H_IP comment=lab7-$tag"
+add "$H" /routing/ospf/area name "name=a16-$tag instance=o16-$tag area-id=0.0.0.0 comment=lab7-$tag"
+add "$H" /routing/ospf/interface-template comment "area=a16-$tag interfaces=$BR,ether2 type=broadcast comment=lab7-$tag"
+add "$P" /routing/ospf/instance name "name=o7-$tag version=2 router-id=$P_IP comment=lab7-$tag"
+add "$P" /routing/ospf/area name "name=a7-$tag instance=o7-$tag area-id=0.0.0.0 comment=lab7-$tag"
+add "$P" /routing/ospf/interface-template comment "area=a7-$tag interfaces=ether2 type=broadcast comment=lab7-$tag"
+add "$P" /routing/ospf/interface-template comment "area=a7-$tag interfaces=lab7lo-$tag passive comment=lab7-$tag-lo"
+# BIRD's stop is journalled after its directory, so teardown stops it first;
+# rm-owned refuses a directory whose BIRD is still running
 jr "$H ctrrm node $tag /tmp/lab7ospf-n-$tag"
+jr "$H ctrospf node $tag /tmp/lab7ospf-n-$tag"
 ctr ospf-node "$tag" "/tmp/lab7ospf-n-$tag"
 jr "$H ctrrm root $tag /tmp/lab7ospf-$tag"
-jr "$H ctrospf $tag /tmp/lab7ospf-$tag"
+jr "$H ctrospf root $tag /tmp/lab7ospf-$tag"
 ctr root ospf-start "$tag" "/tmp/lab7ospf-$tag" "$C_IP"
 case $? in
 0) ;;
@@ -318,7 +340,7 @@ for r in "$H" "$P"; do
 	get "$r" /routing/ospf/neighbor '{address, "router-id", state}'
 	get "$r" /ip/route 'select(.ospf=="true") | {"dst-address", gateway, active}'
 done
-ctr root ospf-stop "$tag" "/tmp/lab7ospf-$tag"
+ctr root ospf-stop "$tag" "/tmp/lab7ospf-$tag" || echo "BIRD (root) not confirmed stopped: teardown tries again"
 
 say "file capabilities: root grants copies once, node uses them"
 jr "$H ctrrm root $tag /opt/lab7caps-$tag /data/lab7caps-$tag"
