@@ -414,19 +414,28 @@ lab clean:
   it does the same on an error or an interrupt. An entry it can't undo
   stays in the state file, and teardown fails; `sh tier-u.sh teardown`
   replays what is left. The state file lives in a private directory
-  (`~/.local/state/tier-u`, mode 0700) and is created only if absent.
-  Setup steps the tests depend on stop the run.
+  (`~/.local/state/tier-u`, mode 0700), is created only if absent, and a
+  lock lets one run or teardown at a time use it. Setup steps the tests
+  depend on stop the run.
+- Items it can name in advance are recorded before it makes them: the lab
+  user (by name and a comment with the run's tag), the uploaded `.rsc`
+  files, the fetched file, the sniffer stop, the container directories.
+  Other RouterOS items are recorded by the id the add returns, so a reply
+  lost after RouterOS made the item would leave that one item behind.
 - It claims only what it made. It stops if a user `lab7` already exists
   on either router, if the container already has a `/tmp/lab`, or if the
   peer's sniffer is running. Every container directory it makes holds a
   `.owner` file with the run's tag (a timestamp plus random digits), and
   teardown stops or removes a directory only if that tag matches, so an
   unclear reply can't hand it someone else's. The exploratory file shows
-  the refusals, a teardown that stops short, and a run cut off by a host
-  reboot and then undone from its state file (block 8).
+  the refusals, a teardown that stops short, a run cut off by a host
+  reboot and then undone from its state file, and a stale `/tmp/lab`
+  from before a kernel restart (block 8).
 - In the container, every listener runs as `node` in its own process group
   under `/tmp/lab`, and `stop`, also as `node`, signals only those groups
-  and checks BIRD has exited. Root runs only what needs it, on paths the
+  and checks BIRD has exited. If the container's kernel restarted since
+  `start` (its boot id differs), it signals nothing: those processes are
+  gone and their numbers may be someone else's. Root runs only what needs it, on paths the
   host names, with a clean environment and a system `PATH` (the image's
   `PATH` puts directories `node` can write first): copying in the helper
   script, the SNMP trap listener (in a new root directory, and it exits
@@ -471,7 +480,7 @@ beyond it. "Opened by" is the side that starts the exchange.
 | RouterOS side | Protocol / port | Tool in the image (group) | Opened by | Result |
 |---|---|---|---|---|
 | `/snmp` | SNMP v2c, UDP 161 | `snmpwalk`, `snmpget` (core) | container, to peer | `system` walked, `sysName.0` read |
-| `/snmp/send-trap`, `trap-target` | SNMP trap, UDP **162** | `socat` listener, `tshark` decode (core, `capture`) | peer, to container | as `node`, binding 162 fails (`Permission denied`). As `user=root` the trap arrived and decoded (finding 3) |
+| `/snmp/send-trap`, `trap-target` | SNMP trap, UDP **162** | `socat` listener, `tshark` decode (core, `capture`) | peer, to container | as `node`, binding 162 fails (`Permission denied`). As `user=root` the trap arrived, and `node` decoded it (finding 3) |
 | `/ip/dns` `allow-remote-requests` | DNS, UDP 53 | `dig` (core) | container, to peer | static name resolved |
 | `/user-manager` | RADIUS auth, UDP 1812 | `radtest` (core, `freeradius-utils`) | container, to peer | Access-Accept for the right password, Access-Reject (`Username or Password wrong.`) for a wrong one |
 | `/radius/incoming` | RADIUS Disconnect, UDP 3799 | `radclient` (core) | container, to peer | right secret: Disconnect-NAK, `Error-Cause = Unsupported-Extension`. Wrong secret: no reply. So the peer checks the secret and answers; a disconnect of a live session and CoA are untested |
@@ -518,11 +527,11 @@ beyond it. "Opened by" is the side that starts the exchange.
    - One case broke: btest UDP `receive` with the peer as client. The
      container's UDP data is a new flow, so it left as
      `172.31.77.1:<port>`. The peer sent ICMP *port unreachable* replies
-     quoting those datagrams (298 ICMP packets against 87,367 UDP ones in
+     quoting those datagrams (295 ICMP packets against 84,113 UDP ones in
      the capture) and counted nothing. A static `srcnat
      action=accept` for container → peer, placed above the dynamic rule,
      bypassed the masquerade, and the same test then received data
-     (`rx-total-average` 0 → 257274000 bit/s). Other protocols where the
+     (`rx-total-average` 0 → 288906000 bit/s). Other protocols where the
      container opens a separate flow back to a peer would likely hit the
      same, but only this one was tested. Whether the accept rule stays above
      the dynamic one after the app is re-enabled is untested.

@@ -3,7 +3,7 @@
 # where it came from: the first scripted run (an earlier tier-u.sh, before the
 # container output was base64-encoded), an interactive step in the session, or
 # (block 8) an earlier tier-u.sh run against a lab set up to make it refuse.
-# Block 8d and the end of block 9 come from the committed scripts.
+# Blocks 8d, 8e and the end of block 9 name the scripts they came from.
 # The scripted evidence is 7.25.3-x86-chr-tier-u.txt.
 
 ## 1. /container/shell replies with line breaks missing (first scripted run)
@@ -77,10 +77,10 @@ RouterOS dropped the reply for this command (action timed out)
 # native API answered /system/resource but timed out on /iot/mqtt/brokers.
 # After quickchr stop/start the broker was still there, and a plain
 #   /iot/mqtt/brokers/remove *4
-# succeeded at once. tier-u.sh journals the disconnect only after a connect
-# that succeeded.
+# succeeded at once. Since then tier-u.sh's teardown disconnects a broker
+# only if /iot/mqtt/brokers reports it connected.
 
-## 8. Teardown checks (scripted; a-c with the tier-u.sh of 3b62fed, d with the committed one; abridged)
+## 8. Teardown checks (scripted; a-c with the scripts of 3b62fed, d with 00b0134's, e with the committed ones; abridged)
 # a) A user lab7 already on peer7 (disabled, comment=preexisting): the run
 #    stops before importing there; teardown removes only what the run made.
 ## lab user lab7 on both routers, password random and never printed or put in a command line
@@ -187,6 +187,21 @@ removed /tmp/tier-u-179762630059734-td
 teardown complete
 # exit 0
 
+#
+# e) A /tmp/lab left from before a kernel restart (the committed scripts).
+#    Set up by hand as node: .owner 8e000, a boot file holding an old boot
+#    id, and a pids file naming pid 999999; the state file held only
+#    "up016 ctrlab 8e000". stop compares the boot id and signals nothing.
+## teardown (undo /home/amm0bot/.local/state/tier-u/up016-peer7.state, last first)
+app-t3code$ tier-u-ctr.sh stop 8e000
+the container's kernel restarted since start: nothing to signal
+removed /tmp/lab
+app-t3code user=root$ tier-u-ctr.sh rm-owned 179762850834058-td /tmp/tier-u-up-179762850834058-td.sh /tmp/tier-u-179762850834058-td
+absent: /tmp/tier-u-up-179762850834058-td.sh
+removed /tmp/tier-u-179762850834058-td
+teardown complete
+# exit 0
+
 ## 9. RouterOS details from earlier scripted runs (an earlier tier-u.sh; excerpts)
 # Run 4: a log action name with a hyphen.
 peer7> /system/logging/action/add name=lab7-1797545462 target=remote remote=172.18.0.2 remote-port=5514
@@ -200,7 +215,7 @@ peer7> print /iot/mqtt/subscriptions/recv
 {"topic":"lab7/down","data":"hello-from-container"}
 {"topic":"lab7/down","data":"hello-from-container"}
 {"topic":"lab7/down","data":"hello-from-container"}
-# After run 10 (the committed scripts) and its teardown, with no broker left:
+# After run 10 (the scripts of 00b0134) and its teardown, with no broker left:
 peer7> /console/inspect request=child path=iot,mqtt,subscriptions,recv   (commands only)
 ["clear","find","get","print"]
 peer7> print /iot/mqtt/subscriptions/recv   (data only)

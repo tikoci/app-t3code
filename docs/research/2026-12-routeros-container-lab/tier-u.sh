@@ -144,14 +144,24 @@ ctr() {
 # the local file before anything runs it. Journalled before it exists.
 upload_ctr() {
 	up=/tmp/tier-u-up-$tag.sh hd=/tmp/tier-u-$tag
+	want=$(sha256sum <"$here/tier-u-ctr.sh") || return 1
+	want=${want%% *}
 	echo "$H ctrrm root $tag $up $hd" >>"$1" || return 1
 	centrs transfer --quickchr "$H" upload "$here/tier-u-ctr.sh" "$DROP/${up#/tmp/}" </dev/null >/dev/null 2>&1 || return 1
-	want=$(sha256sum <"$here/tier-u-ctr.sh" | cut -d' ' -f1)
+	# .owner right after mkdir (or no directory at all), so a failed copy
+	# still leaves a directory teardown recognises
 	centrs execute --quickchr "$H" --yes --timeout 65s \
-		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd && /usr/bin/cp -P $up $hd/tier-u-ctr.sh && /usr/bin/test ! -L $hd/tier-u-ctr.sh && echo $tag > $hd/.owner && /usr/bin/sha256sum $hd/tier-u-ctr.sh; /usr/bin/rm -f $up\"" \
+		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd && (echo $tag > $hd/.owner || /usr/bin/rmdir $hd) && /usr/bin/test -f $hd/.owner && /usr/bin/cp -P $up $hd/tier-u-ctr.sh && /usr/bin/test ! -L $hd/tier-u-ctr.sh && /usr/bin/sha256sum $hd/tier-u-ctr.sh; /usr/bin/rm -f $up\"" \
 		--json </dev/null >"$out" 2>&1
-	got=$(jq -r '.data.ret // empty' "$out" 2>/dev/null | cut -d' ' -f1)
-	[ "$got" = "$want" ] || {
+	ok || {
+		show
+		return 1
+	}
+	got=$(jq -r '.data.ret // empty' "$out" | cut -d' ' -f1)
+	case "$want$got" in
+	*[!0-9a-f]* | "") false ;;
+	*) [ ${#want} = 64 ] && [ "$got" = "$want" ] ;;
+	esac || {
 		echo "$hd/tier-u-ctr.sh: sha256 '$got', expected $want: not running it"
 		return 1
 	}
@@ -199,7 +209,9 @@ helper() { # a fresh, checked copy under a new name, once: the run's may be gone
 	failed) return 1 ;;
 	esac
 	tag=$tag-td
-	if upload_ctr "$STATE.td"; then helper=up; else
+	# journalled in $STATE itself: if teardown dies, the next one finds it
+	tdentry="$H ctrrm root $tag /tmp/tier-u-up-$tag.sh /tmp/tier-u-$tag"
+	if upload_ctr "$STATE"; then helper=up; else
 		helper=failed
 		return 1
 	fi
@@ -213,44 +225,61 @@ teardown() {
 		return 0
 	}
 	say "teardown (undo $STATE, last first)"
-	rev=$STATE.rev left=$STATE.left td=$STATE.td
-	if ! sed '1!G;h;$!d' "$STATE" >"$rev" || ! : >"$left" || ! : >"$td"; then
+	rev=$STATE.rev left=$STATE.left
+	if ! sed '1!G;h;$!d' "$STATE" >"$rev" || ! : >"$left"; then
 		echo "teardown FAILED: could not read $STATE or write beside it; nothing undone"
 		return 1
 	fi
-	helper="" bad=0
+	helper="" bad=0 tdentry=""
 	while read -r r kind rest; do
 		undo "$r" "$kind" "$rest" </dev/null && continue
 		echo "  NOT UNDONE: $r $kind $rest"
 		echo "$r $kind $rest" >>"$left" || bad=1
 	done <"$rev"
-	# teardown's own helper copy goes last, by itself
-	if [ "$helper" = up ]; then
-		ctr root rm-owned "$tag" "/tmp/tier-u-up-$tag.sh" "/tmp/tier-u-$tag" || cat "$td" >>"$left" || bad=1
-	elif [ -s "$td" ]; then
-		cat "$td" >>"$left" || bad=1
+	# teardown's own helper copy goes last, by itself (upload_ctr added its
+	# entry to $STATE, after the ones being replayed)
+	if [ -n "$helper" ] && grep -qxF "$tdentry" "$STATE"; then
+		[ "$helper" = up ] && ctr root rm-owned "$tag" "/tmp/tier-u-up-$tag.sh" "/tmp/tier-u-$tag" ||
+			echo "$tdentry" >>"$left" || bad=1
 	fi
 	rm -f "$out" "$out.b64" "$out.txt"
 	if [ "$bad" = 1 ]; then
 		echo "teardown INCOMPLETE: could not record what is left; $STATE is unchanged (some of it is undone)"
-		rm -f "$rev" "$td"
+		rm -f "$rev"
 		return 1
 	fi
 	if [ -s "$left" ]; then
 		if sed '1!G;h;$!d' "$left" >"$STATE.new" && mv "$STATE.new" "$STATE"; then
-			rm -f "$rev" "$left" "$td"
+			rm -f "$rev" "$left"
 			echo "teardown INCOMPLETE: $(wc -l <"$STATE") entries kept in $STATE; fix the cause and run 'sh tier-u.sh teardown'"
 		else
 			echo "teardown INCOMPLETE: could not rewrite $STATE; what is left is in $left"
 		fi
 		return 1
 	fi
-	rm -f "$STATE" "$rev" "$left" "$td"
+	rm -f "$rev" "$left"
+	rm -f "$STATE" || {
+		echo "teardown done, but $STATE could not be removed"
+		return 1
+	}
 	echo "teardown complete"
+}
+# private_state: the state directory must be mine, not a link, mode 0700;
+# then one run or teardown at a time per router pair
+private_state() {
+	mkdir -p -m 700 "$SD" || die "could not create $SD"
+	[ -d "$SD" ] && [ ! -L "$SD" ] && [ -O "$SD" ] && [ "$(stat -c %a "$SD")" = 700 ] ||
+		die "$SD must be a directory of mine with mode 0700"
+	[ ! -e "$STATE" ] || { [ -f "$STATE" ] && [ ! -L "$STATE" ] && [ -O "$STATE" ]; } ||
+		die "$STATE is not a plain file of mine"
+	exec 9>"$SD/$H-$P.lock" || die "could not open the lock"
+	flock -n 9 || die "another run or teardown for $H and $P is going on"
 }
 
 case "${1:-run}" in
 teardown)
+	trap - EXIT
+	private_state
 	teardown
 	exit
 	;;
@@ -261,8 +290,7 @@ run) ;;
 	;;
 esac
 
-mkdir -p -m 700 "$SD" || die "could not create $SD"
-[ -O "$SD" ] && [ ! -L "$SD" ] || die "$SD is not a directory of mine"
+private_state
 (set -C && : >"$STATE") 2>/dev/null || die "$STATE exists: a previous run did not clean up; run 'sh tier-u.sh teardown' first"
 sec=$(mktemp -d) || die "mktemp failed"
 trap teardown EXIT
@@ -281,13 +309,16 @@ pwf=$sec/pw
 rsc=$sec/rsc
 (umask 077 && : >"$pwf" && : >"$rsc") || die "could not create files in $sec"
 head -c 18 /dev/urandom | base64 | tr -d '/+=' >"$pwf"
-printf '/user/add name=lab7 group=full comment=lab7 password="%s"\n' "$(cat "$pwf")" >"$rsc"
+printf '/user/add name=lab7 group=full comment=lab7-%s password="%s"\n' "$tag" "$(cat "$pwf")" >"$rsc"
 for r in "$H" "$P"; do
 	# Only a lab7 this run created may be journalled for removal.
 	retr "$r" /user
 	ok || die "could not read /user on $r"
 	jq -e '.data[]? | select(.name=="lab7")' "$out" >/dev/null && die "a user lab7 already exists on $r: not touching it"
 	jr "$r cmd /file/remove [find where name=\"lab7user-$tag.rsc\"]"
+	# by name and this run's comment, before the import: a lost reply or a
+	# failed step after it still leaves the account on record
+	jr "$r cmd /user/remove [find where name=\"lab7\" comment=\"lab7-$tag\"]"
 	centrs transfer --quickchr "$r" upload "$rsc" "lab7user-$tag.rsc" </dev/null >/dev/null 2>&1 || die "rsc upload to $r failed"
 	ros "$r" "/import file-name=lab7user-$tag.rsc"
 	ros "$r" "/file/remove lab7user-$tag.rsc"
@@ -295,7 +326,6 @@ for r in "$H" "$P"; do
 	retr "$r" /user
 	id=$(jq -r '.data[]? | select(.name=="lab7") | .".id"' "$out")
 	[ -n "$id" ] || die "lab7 user missing on $r"
-	jr "$r rm /user $id"
 	echo "$r: user lab7 is $id"
 done
 rm -f "$rsc"
@@ -368,8 +398,10 @@ done
 
 say "RouterOS as sender: syslog, TZSP, NetFlow (from traffic on the link), MQTT, fetch"
 ros "$P" "/log/info \"lab7-syslog-1-$tag\""
+retr "$P" /tool/sniffer
+[ "$(jq -r .data.running "$out")" = false ] || die "the sniffer on $P started meanwhile: not taking it over"
+jr "$P cmd /tool/sniffer/stop" # idle a moment ago, so a stop can only end ours
 ros "$P" '/tool/sniffer/start'
-ok && jr "$P cmd /tool/sniffer/stop"
 ros_last "$H" "/ping $P_IP count=4"
 ros_last "$P" "/ping $C_IP count=3"
 ros "$P" '/tool/sniffer/stop'
@@ -385,12 +417,10 @@ ros "$P" "/iot/mqtt/subscribe broker=b7-$tag topic=lab7/down"
 ctr mqtt-pub "$tag"
 sleep 2
 get "$P" /iot/mqtt/subscriptions/recv "select(.data | endswith(\"$tag\")) | {topic, data}"
+jr "$P cmd /file/remove [find where name=\"lab7-fetch-$tag.txt\"]"
 ros_last "$P" "/tool/fetch url=http://$C_IP:8080/fetchme.txt dst-path=lab7-fetch-$tag.txt"
 sleep 1
 get "$P" /file "select(.name==\"lab7-fetch-$tag.txt\") | {name, contents}"
-retr "$P" /file
-id=$(jq -r --arg n "lab7-fetch-$tag.txt" '.data[]? | select(.name==$n) | .".id"' "$out")
-[ -n "$id" ] && jr "$P rm /file $id"
 ros "$P" "/log/info \"lab7-syslog-2-$tag\""
 
 say "SNMP trap: RouterOS sends to UDP 162 (/snmp has no trap port)"

@@ -96,7 +96,12 @@ info)
 mkdir-pw)
 	# RouterOS writes an upload as root:root 0666 (README, finding 7); inside
 	# this directory only node and root can reach it.
-	mkdir -m 700 "$3" && echo "$2" >"$3/.owner" && ls -lnd "$3" | awk '{print $1, $3, $4}'
+	mkdir -m 700 "$3" || exit 1
+	echo "$2" >"$3/.owner" || {
+		rmdir "$3"
+		exit 1
+	}
+	ls -lnd "$3" | awk '{print $1, $3, $4}'
 	;;
 start)
 	tag=$2 peer=$3 host=$4 ctr=$5
@@ -104,7 +109,13 @@ start)
 		echo "$L exists: another lab's, left alone"
 		exit 3
 	}
-	echo "$tag" >"$L/.owner"
+	echo "$tag" >"$L/.owner" || {
+		rmdir "$L"
+		exit 1
+	}
+	# the kernel's boot id: after a restart, the recorded process groups
+	# are someone else's numbers, and stop must not signal them
+	cat /proc/sys/kernel/random/boot_id >"$L/boot" || exit 1
 	mkdir "$L/nf"
 	cd "$L" || exit 1
 	echo lab7-fetch-payload >fetchme.txt
@@ -251,7 +262,10 @@ trap-start)
 	if [ -n "${3:-}" ]; then
 		d=$3
 		mkdir -m 755 "$d" || exit 3
-		echo "$2" >"$d/.owner"
+		echo "$2" >"$d/.owner" || {
+			rmdir "$d"
+			exit 1
+		}
 	fi
 	step "UDP 162 listener as $(id -un)"
 	setsid timeout 30 socat -u UDP-RECV:162 "OPEN:$d/trap.bin,creat" </dev/null >"$d/trap-$(id -un).log" 2>&1 &
@@ -276,6 +290,13 @@ stop)
 		echo "$L is not this run's ($2): left alone"
 		exit 0
 	}
+	if [ "$(cat "$L/boot" 2>/dev/null)" != "$(cat /proc/sys/kernel/random/boot_id)" ]; then
+		# started before the kernel's last restart (or never recorded):
+		# its processes are gone, and the numbers may be reused
+		echo "the container's kernel restarted since start: nothing to signal"
+		rm -rf "$L" && echo "removed $L"
+		exit
+	fi
 	[ -S "$L/bird.ctl" ] && birdc -s "$L/bird.ctl" down >/dev/null 2>&1
 	if [ -f "$L/pids" ]; then
 		while read -r n p; do
