@@ -10,8 +10,8 @@ RouterOS. This folder holds the evidence. General findings go to the
 skill. App-specific ones go to README's *Privileges by tool* table.
 
 This is a research topic folder: it grows over several sessions. Phase 1
-(capabilities), phase 2 (health checks) and phase 3's tier U (user-space
-protocols against RouterOS peers) are below.
+(capabilities), phase 2 (health checks) and phase 3's tiers U (user-space
+protocols) and R (raw sockets) against RouterOS peers are below.
 
 ## Method
 
@@ -364,8 +364,8 @@ issue, not part of this research.
 Phase 3 runs the image's tools against real RouterOS, tier by tier
 (the tiers in
 [routeros-protocol-map.md](../2026-11-agent-tools/routeros-protocol-map.md)):
-**U** user space, **R** raw sockets, **A** interface and tunnel admin. Tier U
-is below; R and A follow in their own PRs.
+**U** user space, **R** raw sockets, **A** interface and tunnel admin. Tiers U
+and R are below; A follows in its own PR.
 
 ### Lab
 
@@ -601,6 +601,121 @@ beyond it. "Opened by" is the side that starts the exchange.
    Whether RouterOS or centrs drops them is untested. The probe base64s its
    output instead.
 
+### Tier R: raw sockets (7.25.3 x86)
+
+Same lab and peers as tier U. [`tier-r.sh`](tier-r.sh) keeps tier U's
+clean-up: a journal in a private state directory, undo in reverse, container
+directories tagged in `.owner`, and the helper's hash checked before it
+runs. It also refuses to start if either router already has an OSPF instance,
+or if the host's app bridge already has a DHCP or PPPoE server. It runs
+[`tier-r-ctr.sh`](tier-r-ctr.sh) in the container, each step as `node` and
+then, where root is the question, as `user=root`. Root gets a clean
+environment and calls the payload tools by their full path. Two things
+teardown can't undo: the host's `/ip/neighbor` rows for the container's
+announcements, which age out by themselves, and the DHCP server's offer,
+which creates no lease.
+
+The evidence:
+
+- [`results/7.25.3-x86-chr-tier-r.txt`](results/7.25.3-x86-chr-tier-r.txt):
+  the transcript of a clean run
+- [`results/7.25.3-x86-chr-tier-r-exploratory.txt`](results/7.25.3-x86-chr-tier-r-exploratory.txt):
+  interactive steps the probe doesn't repeat (a container restart, `ldd`
+  of the payload tools, centrs and RoMON, RA)
+
+| RouterOS side | Protocol | Tool in the image (group) | As `node` | As root |
+|---|---|---|---|---|
+| any router | ICMP echo | `ping` (core) | refused: gid 1000 is outside `ping_group_range` | host and peer answered |
+| any router | ICMP and TCP SYN probes | `traceroute -I`, `-T` (core) | refused | two hops, the host then the peer |
+| any router | ICMP probes | `mtr` (core) | **works**: `mtr-packet` has `cap_net_raw=ep` (finding 2) | works |
+| any router | TCP SYN | `nmap -sS` (`routing`) | refused (`requires root privileges`) | host's and peer's ports listed |
+| the host | ARP | `arping`, `arp-scan` (`routing`) | refused | host's MAC |
+| the host | IPv6 ND | `ndisc6` (`routing`) | refused | host's MAC from its link-local address |
+| the host | IPv6 RA | `rdisc6` (`routing`) | refused (*exploratory*) | no answer (*exploratory*) |
+| `/ip/neighbor` on the host | MNDP, LLDP, CDP from the host | `tcpdump -i`, `tshark -r` (`capture`) | refused | all three caught in 32 s and decoded (identity `up016`) |
+| `/ip/neighbor` on the host | MNDP to the host (UDP 5678 broadcast) | `python3`, stdlib (core) | **works** | — |
+| `/ip/neighbor` on the host | LLDP to the host | `python3` raw `AF_PACKET`, stdlib (core) | refused | the host lists the container (`discovered-by: lldp,mndp`) |
+| `/ip/dhcp-server` | DHCP discover | `nmap --script broadcast-dhcp-discover` (`routing`) | script skipped (`lack of privileges`) | `DHCPOFFER` from the host |
+| `/interface/pppoe-server` | PPPoE discovery | `python3` PADI, stdlib (core); `nmap --script broadcast-pppoe-discover` (`routing`) | refused; script skipped | PADO from `up016` with the service name. The nmap script fails (finding 5) |
+| `/routing/ospf` | OSPFv2 (IP protocol 89) | BIRD (`routing`) | BIRD starts, but declares the interface a stub (`Socket error: socket: Operation not permitted`) | Full with the host (DR). Routes both ways, the peer's through the host. The kernel export installed them in the container (finding 6) |
+
+### Findings (tier R)
+
+1. **Root is enough for tier R, and `node` gets nothing.** Every raw row
+   worked as `user=root` in the unprivileged app container, and nothing
+   more was needed: no `privileged`, no `devices=`. Root has the full
+   capability set (phase 1). As `node`, every raw row was refused except
+   `mtr`. Privileged mode wouldn't change that: it adds no capability
+   to `node`, and it turns ICMP echo sockets off (phase 1).
+2. **File capabilities on the root filesystem give `node` raw sockets.**
+   `node`'s bounding set is full and `NoNewPrivs` is 0. So a binary that
+   root marks with `setcap` gives `node` that capability when `node` runs
+   it. The image's `mtr-packet` already shows this. After one `setcap` by
+   root, `node` ran the copies of `ping`, `tcpdump`, `arp-scan` and `ndisc6`,
+   and the capability survived a container restart (*exploratory*). Three
+   limits:
+   - **Not on `/data`.** The home is mounted `nosuid`, which also turns off
+     file capabilities. The same `ping` there kept its `getcap` but was
+     refused at exec. The copy has to be on the root filesystem: the
+     image's layers or the container's own upper layer. Whether
+     `/app/update` keeps the upper layer is untested.
+   - **Only tools whose libraries are all in the image.** A capability
+     makes the exec secure, and then the loader ignores `LD_LIBRARY_PATH`,
+     which is how the payload wrappers find their libraries. `arping`
+     failed on `libnet.so.1`. By `ldd` (*exploratory*), `tcpdump`,
+     `arp-scan`, `ndisc6`, `rdisc6` and `nping` qualify. `dumpcap`,
+     `tshark`, `arping`, `bird` and `nmap` don't.
+   - **The grant trusts the file it marks.** Payload binaries live under
+     `/data`, which `node` owns, so root's copy carries whatever was
+     there when root copied it. Afterwards `node` can't change the copy:
+     it's root's, and writing to a file clears its capabilities anyway.
+     The image's own binaries don't have this problem. Either way, the
+     capability works only inside the container's network namespace.
+
+   For the image, this points at a cheap change: a capability on `ping` in
+   the Dockerfile, as on `mtr-packet`, would make `ping` work as `node` on
+   RouterOS, where `ping_group_range` excludes it. Tools with payload
+   libraries would need their libraries on the loader's default path, or
+   an operator step run as root.
+3. **Root running payload tools trusts `node` too.** The same applies with
+   no capability involved: `user=root` running a tool from `/data` runs
+   whatever `node`, or an agent working as `node`, left there. In this lab
+   `node` is the probe itself. For a user, "run it as root" means trusting
+   the agent with root in the container.
+4. **Layer 2 reaches the host's app bridge, and nothing past it.** ARP, ND,
+   LLDP/CDP/MNDP, DHCP, PPPoE discovery and OSPF hellos all stay on the
+   link, and the container's only neighbour there is the host. Beyond L2,
+   OSPF made the container a member of the routing domain: through the
+   host, it learned the peer's `10.77.77.0/24` (E1) and `172.31.77.0/24`,
+   and the peer learned the container's `10.88.88.0/24`. To probe DHCP,
+   PPPoE or LLDP on another router, that router (or a bridge port to it)
+   would have to be on `internal`, which `/app` doesn't set up (tier U,
+   finding 5).
+5. **Discovery, both ways.** The host announces MNDP, LLDP and CDP on the
+   app bridge every 30 s, because `discover-interface-list=static`
+   includes `internal`. The container's own announcements put it in the
+   host's `/ip/neighbor`, on `veth-app-t3code,internal`. MNDP is a UDP
+   broadcast, so `node` can send it (strictly a tier U row). LLDP needs a
+   raw socket. The row shows the identity from the most recent
+   announcement. Nothing in the image sends LLDP: `lldpd` is a lab-guest
+   tool (needs a `_lldpd` user). A stdlib Python frame (chassis MAC, port,
+   TTL, system name, description and management address TLVs) was enough
+   for RouterOS to list the container. For PPPoE, nmap 7.95's
+   `broadcast-pppoe-discover` stops on RouterOS's PADO with `pppoe.lua:489:
+   bad argument #2 to 'unpack' (data string too short)`. That PADO carries
+   an empty Service-Name tag before the named one, which may be the
+   cause; that's a guess, not tested. A stdlib Python PADI got the PADO.
+6. **BIRD as root can install routes in the container.** The OSPF routes
+   went into the container's kernel table (`proto bird`, metric 32), and
+   BIRD removed them when it stopped (`kernel routes left: 0`). This is
+   `CAP_NET_ADMIN` on the container's own namespace, as in phase 1.
+7. **Corrections to earlier notes.** The image's centrs
+   (`0.2.0-next.33`) has no RoMON. `--via` offers `native-api`, `rest-api`,
+   `ssh` and `mac-telnet`. So the protocol map's RoMON entry (centrs
+   0.1.10) is out of date (*exploratory*). `rdisc6` as root got no Router
+   Advertisement within 1 s, although `/ipv6/nd` on the host covers `all`
+   interfaces; why wasn't looked into.
+
 ## Still to do (#7 plan)
 
 - **Phase 2 (health checks) is done** on x86. Still open: an image
@@ -623,8 +738,12 @@ beyond it. "Opened by" is the side that starts the exchange.
   `exabgp` through `uvx`; a `dst-nat` on the host for traps; and whether a
   static NAT accept stays above the app's dynamic masquerade across a
   re-enable.
-- **Phase 3, tiers R and A**: raw sockets (ping, ARP, OSPF, LLDP, PPPoE
-  discovery, live capture) and tunnels (WireGuard, IPsec, OpenVPN, SSTP,
-  L2TP, GRE/VXLAN), against the same two peers and in the same shape. Then
-  feed the map into README's *Privileges by tool* table, which today
-  records Docker results only.
+- **Phase 3, tier R is done** on x86 (above). Still open in tier R:
+  whether `/app/update` keeps file capabilities set on the container's
+  root filesystem; RA (`rdisc6`); VRRP (no `keepalived` in the image);
+  RoMON (centrs no longer has it); IPv6 OSPF; and an L2 peer other than
+  the host.
+- **Phase 3, tier A**: tunnels (WireGuard, IPsec, OpenVPN, SSTP, L2TP,
+  GRE/VXLAN), against the same two peers and in the same shape. Then feed
+  the map into README's *Privileges by tool* table, which today records
+  Docker results only.

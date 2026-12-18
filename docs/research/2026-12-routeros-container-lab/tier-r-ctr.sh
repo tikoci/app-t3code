@@ -1,0 +1,327 @@
+#!/bin/sh
+# Container side of #7 phase 3, tier R (raw sockets). Runs inside app-t3code
+# through /container/shell; tier-r.sh uploads it and calls one subcommand at
+# a time, each well under RouterOS's ~60 s reply limit, once as node and,
+# where root is the question, again as root.
+#
+# Root gets a clean environment and a system PATH from tier-r.sh, so it
+# names the payload tools by their full path ($T). Those tools live under
+# /data, which node owns: root running them (and copying them, for the
+# file-capability test) trusts node, which in this lab is the probe itself
+# (README, tier R finding 3). Root writes only into directories it makes
+# during the run, each with the run's tag in .owner; rm-owned and ospf-stop
+# act only on a matching tag. The one long-lived process is root's BIRD
+# (ospf-start), which ospf-stop ends through its own socket.
+#
+#   tier-r-ctr.sh info
+#   tier-r-ctr.sh icmp <peer-ip> <host-ip>
+#   tier-r-ctr.sh l2 <host-ip> <host-link-local>
+#   tier-r-ctr.sh capture <tag> <dir>    (as root: a new <dir>; 32 s of the bridge's multicast)
+#   tier-r-ctr.sh announce <mndp|lldp> <identity>
+#   tier-r-ctr.sh dhcp
+#   tier-r-ctr.sh pppoe
+#   tier-r-ctr.sh syn <ip>...
+#   tier-r-ctr.sh ospf-node <tag> <dir> (as node: BIRD with OSPF in a new <dir>; started, read, stopped)
+#   tier-r-ctr.sh ospf-start <tag> <dir> <ctr-ip>  (as root: BIRD with OSPF and kernel export, left running)
+#   tier-r-ctr.sh ospf-show <dir>
+#   tier-r-ctr.sh ospf-stop <tag> <dir> (as root: ends that BIRD, if <dir> is this run's)
+#   tier-r-ctr.sh caps-grant <tag> <rootfs-dir> <data-dir>  (as root: copies with file capabilities)
+#   tier-r-ctr.sh caps-use <rootfs-dir> <data-dir> <host-ip> <host-link-local>  (as node)
+#   tier-r-ctr.sh rm-owned <tag> <path>...
+#   tier-r-ctr.sh b64 <any of the above>  (output base64-encoded, then a last line rc=<exit status>)
+T=/data/.local/share/t3code-tools/bin
+IF=veth-app-t3code
+step() { printf '\n--- %s\n' "$*"; }
+# newdir <tag> <dir>: make <dir> (0755) with the run's tag in .owner; exit 3 if it exists
+newdir() {
+	mkdir -m 755 "$2" 2>/dev/null || {
+		echo "$2 exists: not this run's, left alone"
+		exit 3
+	}
+	echo "$1" >"$2/.owner" || {
+		rmdir "$2"
+		exit 1
+	}
+}
+owned() { [ -d "$2" ] && [ ! -L "$2" ] && [ "$(cat "$2/.owner" 2>/dev/null)" = "$1" ]; }
+# payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
+payload_elf() {
+	w=$(readlink -f "$T/$1") || return 1
+	p=${w%/bin/*}
+	e=$(sed -n 's|^exec "\$p\(/root/[^"]*\)".*|\1|p' "$w")
+	[ -n "$e" ] && [ -f "$p$e" ] && echo "$p$e"
+}
+# python3 helpers (stdlib only): one LLDP frame or MNDP datagram, or a PPPoE PADI
+announce_py='
+import socket, struct, sys
+IF = "veth-app-t3code"
+kind, ident = sys.argv[1], sys.argv[2].encode()
+mac = bytes.fromhex(open(f"/sys/class/net/{IF}/address").read().strip().replace(":", ""))
+ip = socket.inet_aton(sys.argv[3])
+if kind == "lldp":  # raw AF_PACKET: needs CAP_NET_RAW
+    def tlv(t, v): return struct.pack("!H", (t << 9) | len(v)) + v
+    body = (tlv(1, b"\x04" + mac) + tlv(2, b"\x05" + IF.encode()) + tlv(3, struct.pack("!H", 120))
+            + tlv(5, ident) + tlv(6, b"app-t3code tier R probe")
+            + tlv(8, b"\x05\x01" + ip + b"\x02" + struct.pack("!I", 2) + b"\x00") + tlv(0, b""))
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    s.bind((IF, 0))
+    n = s.send(bytes.fromhex("0180c200000e") + mac + b"\x88\xcc" + body)
+else:  # MNDP: a UDP broadcast to 5678, no privilege
+    def tlv(t, v): return struct.pack("!HH", t, len(v)) + v
+    body = (b"\x00\x00\x00\x01" + tlv(1, mac) + tlv(5, ident) + tlv(7, b"tier-r")
+            + tlv(8, b"Linux") + tlv(16, IF.encode()) + tlv(17, ip))
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    n = s.sendto(body, ("255.255.255.255", 5678))
+print(kind, "sent", n, "bytes")
+'
+padi_py='
+import socket, struct, time
+IF = "veth-app-t3code"
+mac = bytes.fromhex(open(f"/sys/class/net/{IF}/address").read().strip().replace(":", ""))
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x8863))
+s.bind((IF, 0x8863))
+tags = struct.pack("!HH", 0x0101, 0) + struct.pack("!HH", 0x0103, 4) + b"lab7"
+s.send(b"\xff" * 6 + mac + b"\x88\x63" + struct.pack("!BBHH", 0x11, 0x09, 0, len(tags)) + tags)
+print("PADI sent")
+s.settimeout(1)
+end = time.time() + 3
+while time.time() < end:
+    try:
+        f = s.recv(1514)
+    except socket.timeout:
+        continue
+    if f[14:16] != b"\x11\x07":
+        continue
+    n = struct.unpack("!H", f[18:20])[0]
+    p, out = f[20:20 + n], {"from": f[6:12].hex(":")}
+    while len(p) >= 4:
+        t, l = struct.unpack("!HH", p[:4])
+        v, p = p[4:4 + l], p[4 + l:]
+        k = {0x0101: "service", 0x0102: "ac-name"}.get(t)
+        if k:
+            out.setdefault(k, []).append(v.decode(errors="replace"))
+    print("PADO", out)
+'
+
+case "$1" in
+b64)
+	shift
+	o=$(sh "$0" "$@" 2>&1)
+	rc=$?
+	{
+		[ -n "$o" ] && printf '%s\n' "$o"
+		echo "rc=$rc"
+	} | base64
+	;;
+info)
+	step "who and what"
+	id
+	grep -E '^(CapEff|CapBnd|NoNewPrivs)' /proc/self/status | tr '\t' ' '
+	printf 'ping_group_range=%s\n' "$(tr '\t' ' ' </proc/sys/net/ipv4/ping_group_range)"
+	for b in ping traceroute mtr mtr-packet setcap getcap python3; do
+		printf '%-11s %s\n' "$b" "$(command -v "$b" || echo MISSING)"
+	done
+	for b in tcpdump tshark arping arp-scan ndisc6 nmap bird birdc; do
+		printf '%-11s %s\n' "$b" "$([ -x "$T/$b" ] && echo "$T/$b" || echo MISSING)"
+	done
+	getcap /usr/bin/mtr-packet /usr/bin/ping
+	"$T/bird" --version 2>&1 | head -1
+	"$T/nmap" --version 2>&1 | head -1
+	step "mounts: / and /data"
+	awk '$2 == "/" || $2 == "/data" {print $2, $3, $4}' /proc/mounts
+	step "this script: root's copy, in a directory root made, hash checked by tier-r.sh"
+	ls -lnd "$(dirname "$0")" "$0"
+	;;
+icmp)
+	peer=$2 host=$3
+	step "ping the peer (iputils, as $(id -un))"
+	ping -c2 -W2 "$peer" 2>&1 | tail -2
+	step "traceroute -I (ICMP) to the peer"
+	traceroute -n -I -q1 -w1 "$peer" 2>&1 | tail -3
+	step "traceroute -T (TCP SYN) to the peer's 80"
+	traceroute -n -T -p 80 -q1 -w1 "$peer" 2>&1 | tail -3
+	step "mtr to the peer (mtr-packet has cap_net_raw=ep)"
+	mtr -n -r -c2 "$peer" 2>&1 | tail -3
+	step "ping the host"
+	ping -c1 -W2 "$host" 2>&1 | tail -1
+	;;
+l2)
+	host=$2 ll=$3
+	step "arping the host"
+	"$T/arping" -c2 -w3 -i "$IF" "$host" 2>&1 | tail -3
+	step "arp-scan the app bridge (172.18.0.0/29)"
+	"$T/arp-scan" -I "$IF" -q -t 300 -r 1 172.18.0.0/29 2>&1 | grep -E '^172|packets|ERROR|ermission|privilege' | head -4
+	step "ndisc6 the host's link-local address"
+	"$T/ndisc6" -1 -r1 -w1000 "$ll" "$IF" 2>&1 | tail -2
+	;;
+capture)
+	# as root: 32 s of the app bridge's multicast (the host announces every 30 s)
+	newdir "$2" "$3"
+	step "tcpdump -i $IF (as $(id -un)): multicast and broadcast, 32 s"
+	timeout 32 "$T/tcpdump" -Z root -ni "$IF" -w "$3/disc.pcap" 'ether multicast and not ip6' 2>&1 | tail -2
+	step "what the host announced (tshark -r)"
+	"$T/tshark" -r "$3/disc.pcap" -T fields -e frame.protocols -e eth.src -e eth.dst 2>/dev/null | sort | uniq -c
+	"$T/tshark" -r "$3/disc.pcap" -Y lldp -T fields -e lldp.tlv.system.name -e lldp.port.id 2>/dev/null | head -1
+	"$T/tshark" -r "$3/disc.pcap" -Y cdp -T fields -e cdp.deviceid -e cdp.platform 2>/dev/null | head -1
+	;;
+announce)
+	step "$2 announcement as $(id -un), identity $3"
+	python3 -c "$announce_py" "$2" "$3" 172.18.0.2 2>&1 | tail -1
+	;;
+dhcp)
+	step "nmap --script broadcast-dhcp-discover (as $(id -un))"
+	"$T/nmap" -e "$IF" --script broadcast-dhcp-discover 2>&1 |
+		grep -v -E '^(Starting|Nmap done|WARNING: No targets|$)' | head -12
+	;;
+pppoe)
+	step "PPPoE PADI from python3 (as $(id -un))"
+	python3 -c "$padi_py" 2>&1 | tail -3
+	step "nmap --script broadcast-pppoe-discover"
+	"$T/nmap" -d -e "$IF" --script broadcast-pppoe-discover 2>&1 |
+		grep -E 'broadcast-pppoe-discover|pppoe.lua:[0-9]+: bad|privileges' | head -3
+	;;
+syn)
+	shift
+	for ip in "$@"; do
+		step "nmap -sS $ip (as $(id -un))"
+		"$T/nmap" -n -sS -p 22,80,179,8728 "$ip" 2>&1 | grep -E '/tcp|requires|QUITTING' | head -5
+	done
+	;;
+ospf-node)
+	# as node: BIRD starts, but its OSPF socket is refused
+	newdir "$2" "$3"
+	cat >"$3/b.conf" <<EOF
+router id 172.18.0.2;
+log "$3/bird.log" all;
+protocol device {}
+protocol ospf v2 o7 { ipv4 { import all; export none; }; area 0 { interface "$IF" { type broadcast; }; }; }
+EOF
+	step "BIRD with OSPF on $IF (as $(id -un))"
+	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
+	echo "bird exit $?"
+	sleep 2
+	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep o7
+	grep -E 'ERR|o7' "$3/bird.log" | cut -d' ' -f3-
+	"$T/birdc" -s "$3/ctl" down >/dev/null 2>&1
+	sleep 1
+	"$T/birdc" -s "$3/ctl" show status >/dev/null 2>&1 && echo "STILL RUNNING: bird" && exit 1
+	echo "bird stopped"
+	;;
+ospf-start)
+	# as root: OSPF with the host, and the OSPF routes exported to the
+	# container's kernel table (needs CAP_NET_ADMIN); BIRD removes them at exit
+	newdir "$2" "$3"
+	cat /proc/sys/kernel/random/boot_id >"$3/boot" || exit 1
+	cat >"$3/b.conf" <<EOF
+router id $4;
+log "$3/bird.log" all;
+protocol device {}
+protocol static s7 { ipv4; route 10.88.88.0/24 blackhole; }
+protocol kernel k7 { ipv4 { import none; export where proto = "o7"; }; }
+protocol ospf v2 o7 {
+  ipv4 { import all; export where proto = "s7"; };
+  area 0 { interface "$IF" { type broadcast; }; };
+}
+EOF
+	step "BIRD with OSPF on $IF and kernel export (as $(id -un))"
+	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
+	echo "bird exit $?"
+	sleep 2
+	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep -E 'o7|k7'
+	;;
+ospf-show)
+	step "BIRD: OSPF neighbours and routes"
+	"$T/birdc" -s "$2/ctl" show ospf neighbors 2>&1 | grep -v -E '^(BIRD|o7:|Router ID)'
+	"$T/birdc" -s "$2/ctl" show route 2>&1 | grep -v '^BIRD'
+	step "the container's kernel table (proto bird)"
+	ip route show proto bird
+	;;
+ospf-stop)
+	owned "$2" "$3" || {
+		echo "$3 is not this run's ($2): left alone"
+		exit 0
+	}
+	if [ "$(cat "$3/boot" 2>/dev/null)" != "$(cat /proc/sys/kernel/random/boot_id)" ]; then
+		echo "the container's kernel restarted since ospf-start: nothing to stop"
+		exit 0
+	fi
+	[ -S "$3/ctl" ] || {
+		echo "no BIRD socket in $3"
+		exit 0
+	}
+	"$T/birdc" -s "$3/ctl" down >/dev/null 2>&1
+	sleep 2
+	if "$T/birdc" -s "$3/ctl" show status >/dev/null 2>&1; then
+		echo "STILL RUNNING: bird"
+		exit 1
+	fi
+	echo "bird stopped; kernel routes left: $(ip route show proto bird | wc -l)"
+	;;
+caps-grant)
+	# as root: copies of image and payload tools with file capabilities, on
+	# the root filesystem (overlay) and on /data (ext4, nosuid)
+	tag=$2 rd=$3 dd=$4
+	newdir "$tag" "$rd"
+	newdir "$tag" "$dd"
+	step "copies with file capabilities (as $(id -un))"
+	for d in "$rd" "$dd"; do
+		cp /usr/bin/ping "$d/ping" && setcap cap_net_raw+ep "$d/ping"
+	done
+	for t in tcpdump arp-scan ndisc6 arping; do
+		e=$(payload_elf "$t") || {
+			echo "$t: no payload ELF found"
+			continue
+		}
+		cp "$e" "$rd/$t" && setcap cap_net_raw,cap_net_admin+ep "$rd/$t"
+	done
+	getcap "$rd"/* "$dd"/* | sed "s|$rd|<rootfs>|; s|$dd|<data>|"
+	step "libraries the image lacks (they come from the payload through LD_LIBRARY_PATH)"
+	for t in tcpdump arp-scan ndisc6 arping; do
+		[ -f "$rd/$t" ] && printf '%-9s %s\n' "$t" "$(ldd "$rd/$t" 2>/dev/null | awk '/not found/ {printf "%s ", $1}')"
+	done
+	;;
+caps-use)
+	# as node: the copies root made
+	rd=$2 dd=$3 host=$4 ll=$5
+	step "as $(id -un): the capability set is unchanged"
+	grep CapEff /proc/self/status | tr '\t' ' '
+	step "ping, rootfs copy"
+	"$rd/ping" -c1 -W2 "$host" 2>&1 | tail -1
+	step "ping, /data copy (nosuid)"
+	"$dd/ping" -c1 -W2 "$host" 2>&1 | tail -1
+	# a capability makes the exec secure, so the loader ignores
+	# LD_LIBRARY_PATH: a tool whose libraries are only in the payload fails
+	lib=$(dirname "$(dirname "$(payload_elf arping)")")/lib/x86_64-linux-gnu
+	step "tcpdump, rootfs copy (5 s)"
+	timeout 5 "$rd/tcpdump" -ni "$IF" -c1 arp 2>&1 | tail -2
+	step "arp-scan, rootfs copy"
+	"$rd/arp-scan" -I "$IF" -q -t 300 -r 1 "$host" 2>&1 | grep -E '^172|ERROR|ermission|privilege' | head -2
+	step "ndisc6, rootfs copy"
+	"$rd/ndisc6" -1 -r1 -w1000 "$ll" "$IF" 2>&1 | tail -1
+	step "arping, rootfs copy, with LD_LIBRARY_PATH set to its payload's libraries"
+	LD_LIBRARY_PATH=$lib "$rd/arping" -c1 -w2 -i "$IF" "$host" 2>&1 | tail -1
+	;;
+rm-owned)
+	# rm-owned <tag> <path>...: a directory goes if its .owner is <tag>; a
+	# plain file (the raw upload) if its name contains <tag>. Anything else,
+	# symlinks included, is left alone. Exit 1 only if a removal fails.
+	tag=$2
+	shift 2
+	for f in "$@"; do
+		if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+			echo "absent: $f"
+		elif owned "$tag" "$f"; then
+			rm -rf "$f" && echo "removed $f" || exit 1
+		elif [ -f "$f" ] && [ ! -L "$f" ] && case ${f##*/} in *"$tag"*) true ;; *) false ;; esac; then
+			rm -f "$f" && echo "removed $f" || exit 1
+		else
+			echo "not this run's ($tag): left alone: $f"
+		fi
+	done
+	;;
+*)
+	sed -n '2,36p' "$0"
+	exit 2
+	;;
+esac
