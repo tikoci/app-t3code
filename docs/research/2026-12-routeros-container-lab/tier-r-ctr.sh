@@ -32,69 +32,87 @@
 #   tier-r-ctr.sh caps-use <rootfs-dir> <data-dir> <host-ip> <host-link-local>  (as node)
 #   tier-r-ctr.sh rm-owned <tag> <path>...
 #   tier-r-ctr.sh b64 <any of the above>  (output base64-encoded, then a last line rc=<exit status>)
-T=/data/.local/share/t3code-tools/bin
+T=${T:-/data/.local/share/t3code-tools/bin} # overridable for local fixtures; root runs with env -i
 IF=veth-app-t3code
 step() { printf '\n--- %s\n' "$*"; }
-# newdir <tag> <dir>: make <dir> (0755) with the run's tag in .owner; exit 3 if it exists
+# newdir <tag> <dir>: publish <dir> (0755) with the run's tag already in
+# .owner: built as <dir>.new, then renamed into place, so <dir> never exists
+# without its tag. Exit 3 if <dir> or <dir>.new exists. A .new left by a step
+# that died halfway is swept by rm-owned.
 newdir() {
-	mkdir -m 755 "$2" 2>/dev/null || {
-		echo "$2 exists: not this run's, left alone"
+	if [ -e "$2" ] || [ -L "$2" ] || ! mkdir -m 755 "$2.new" 2>/dev/null; then
+		echo "$2 or $2.new exists: not this run's, left alone"
 		exit 3
-	}
-	echo "$1" >"$2/.owner" || {
-		rmdir "$2"
+	fi
+	echo "$1" >"$2.new/.owner" && mv -T "$2.new" "$2" && owned "$1" "$2" || {
+		echo "could not publish $2"
 		exit 1
 	}
 }
 # procs <tag> <path> <helper|bird>: pids of processes, other than the caller,
 # its ancestors (ospf-node calls ospf-stop) and copies of it (its subshells),
-# matched by exact arguments
-# in /proc/<pid>/cmdline (BIRD's pid file is empty while it starts and gone
-# before it exits):
+# matched on /proc/<pid>/cmdline (BIRD's pid file is empty while it starts
+# and gone before it exits):
 #   helper  this script (an argument named .../tier-r-ctr.sh) with <tag> and
-#           <path> as arguments: a step for <path> still in flight
-#   bird    BIRD or its wrapper (an argument named .../bird) with "-c" and
-#           "<path>/b.conf" as consecutive arguments
+#           <path> as arguments: a step for <path> still in flight. Only
+#           keeps an entry pending, never signalled, so a loose match is safe.
+#   bird    byte for byte the argv this script starts BIRD with, either the
+#           wrapper (/bin/sh $T/bird -c <path>/b.conf -s <path>/ctl) or the
+#           payload ELF it execs (<elf> -c <path>/b.conf -s <path>/ctl).
+#           ospf-stop signals these, so nothing looser matches.
 procs() {
 	# $$ names the script even in a subshell, so start from awk's parent: the
 	# shell running this (a subshell has its own pid, the same command line)
 	me=$(awk '$1 == "PPid:" {print $2}' /proc/self/status)
-	mine=$(tr '\0' '\n' <"/proc/$me/cmdline" 2>/dev/null)
+	mine=$(od -An -tx1 -v "/proc/$me/cmdline" 2>/dev/null | tr -d ' \n')
 	anc=" " ap=$me
 	while [ -n "$ap" ] && [ "$ap" -gt 1 ]; do
 		anc="$anc$ap "
 		ap=$(awk '$1 == "PPid:" {print $2}' "/proc/$ap/status" 2>/dev/null)
 	done
+	if [ "$3" = bird ]; then
+		e=$(payload_elf bird)
+		w1=$(printf '/bin/sh\0%s\0-c\0%s\0-s\0%s\0' "$T/bird" "$2/b.conf" "$2/ctl" | od -An -tx1 -v | tr -d ' \n')
+		w2=$(printf '%s\0-c\0%s\0-s\0%s\0' "$e" "$2/b.conf" "$2/ctl" | od -An -tx1 -v | tr -d ' \n')
+	fi
 	for pd in /proc/[0-9]*; do
 		case "$anc" in *" ${pd#/proc/} "*) continue ;; esac
-		c=$({ tr '\0' '\n' <"$pd/cmdline"; } 2>/dev/null) || continue # gone meanwhile
+		x=$({ od -An -tx1 -v "$pd/cmdline"; } 2>/dev/null | tr -d ' \n')
+		[ -n "$x" ] || continue # gone meanwhile, or a kernel thread
 		# this call's own subshells and not-yet-exec'd children
-		[ "$c" = "$mine" ] && continue
-		printf '%s\n' "$c" | awk -v t="$1" -v d="$2" -v k="$3" '
-			{ a[NR] = $0; n = split($0, b, "/"); base[NR] = b[n] }
-			END {
-				for (i = 1; i <= NR; i++) {
-					if (base[i] == "tier-r-ctr.sh") h = 1
-					if (base[i] == "bird") w = 1
-					if (a[i] == t) ht = 1
-					if (a[i] == d) hd = 1
-					if (a[i] == "-c" && a[i + 1] == d "/b.conf") c = 1
-				}
-				exit !((k == "helper" && h && ht && hd) || (k == "bird" && w && c))
-			}' && echo "${pd#/proc/}"
+		[ "$x" = "$mine" ] && continue
+		if [ "$3" = bird ]; then
+			[ "$x" = "$w1" ] || [ "$x" = "$w2" ] || continue
+		else
+			{ tr '\0' '\n' <"$pd/cmdline"; } 2>/dev/null | awk -v t="$1" -v d="$2" '
+				{ n = split($0, b, "/"); if (b[n] == "tier-r-ctr.sh") h = 1
+				  if ($0 == t) ht = 1; if ($0 == d) hd = 1 }
+				END { exit !(h && ht && hd) }' || continue
+		fi
+		echo "${pd#/proc/}"
 	done
 }
-# settled <tag> <path>: 0 if nothing about <path> is in flight; 1 (pending,
-# keep the journal entry) while a step for it still runs, or while it is a
-# directory without an .owner yet (between mkdir and the tag)
+# settled <tag> <path>: 0 unless a step for <path> still runs (then 1:
+# pending, keep the journal entry). tier-r.sh also waits out a container
+# call whose reply it lost before it tears down.
 settled() {
 	if [ -n "$(procs "$1" "$2" helper)" ]; then
 		echo "a step for $2 is still running: kept for a later teardown"
 		return 1
 	fi
-	if [ -d "$2" ] && [ ! -L "$2" ] && [ ! -s "$2/.owner" ]; then
-		echo "$2 has no .owner yet: kept for a later teardown"
-		return 1
+}
+# sweep_new <tag> <path>: remove <path>.new, the staging directory of a
+# newdir (or of the helper upload) that died before its rename, if it holds
+# nothing but this run's .owner and the helper copy, and no link
+sweep_new() {
+	n=$2.new
+	[ -e "$n" ] || [ -L "$n" ] || return 0
+	if [ -d "$n" ] && [ ! -L "$n" ] && { [ ! -e "$n/.owner" ] || [ "$(cat "$n/.owner")" = "$1" ]; } &&
+		[ -z "$(find "$n" -mindepth 1 ! -name .owner ! -name tier-r-ctr.sh -print -quit)" ] &&
+		[ -z "$(find "$n" -mindepth 1 -type l -print -quit)" ]; then
+		rm -rf "$n" && echo "removed $n (unpublished)"
+	else
+		echo "$n is not this run's staging directory: left alone"
 	fi
 }
 owned() { [ -d "$2" ] && [ ! -L "$2" ] && [ "$(cat "$2/.owner" 2>/dev/null)" = "$1" ]; }
@@ -376,6 +394,7 @@ rm-owned)
 	shift 2
 	for f in "$@"; do
 		settled "$tag" "$f" || exit 1
+		sweep_new "$tag" "$f" || exit 1
 		if [ ! -e "$f" ] && [ ! -L "$f" ]; then
 			echo "absent: $f"
 		elif owned "$tag" "$f" && [ -n "$(procs "$tag" "$f" bird)" ]; then

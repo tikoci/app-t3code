@@ -25,8 +25,11 @@
 # (teardown removes exactly the items with that value and checks none is
 # left), and every directory it makes in the container, in $STATE (in a
 # private directory), and undoes exactly those at the end, also on an error
-# or an interrupt. Container directories carry the run's tag in a .owner
-# file and are removed only if it matches. Teardown keeps the entries it
+# or an interrupt. Container directories are published with the run's tag
+# in .owner (built as <dir>.new, then renamed) and removed only if it
+# matches; a container call whose reply was lost is waited out (75 s) before
+# teardown starts, and a path a step still works on stays pending. BIRD is
+# stopped and checked by its exact argv. Teardown keeps the entries it
 # could not undo in $STATE (and fails); `teardown` replays them. What it
 # can't undo: the host's /ip/neighbor rows for the container's announcements,
 # which age out by themselves (LLDP TTL 120 s), and the DHCP server's offer,
@@ -87,8 +90,10 @@ ctr() {
 		shift
 	fi
 	printf '%s%s$ tier-r-ctr.sh %s\n' "$CTR" "$u" "$*"
+	inflight
 	centrs execute --quickchr "$H" --yes --timeout 65s \
 		"/container/shell $CTR$u cmd=\"$run /tmp/tier-r-$tag/tier-r-ctr.sh b64 $*\"" --json </dev/null >"$out.b64" 2>&1
+	landed "$out.b64"
 	if [ "$(jq -r .ok "$out.b64" 2>/dev/null)" != true ]; then
 		jq -r '"ERROR: " + (.error.summary // "no JSON reply")' "$out.b64" 2>/dev/null || cat "$out.b64"
 		return 255
@@ -107,6 +112,26 @@ ctr() {
 	sed '$d' "$out.txt"
 	return "$rc"
 }
+# inflight / landed <reply>: a container command is in flight from now until
+# its reply lands. A reply that never came (timeout, interrupt) leaves the
+# mark, and teardown first waits until that command must have finished:
+# every step is sized well under RouterOS's 60 s reply limit.
+inflight() { date +%s >"$SD/$H-$P.inflight" || die "could not write the in-flight mark"; }
+# Only a successful reply clears it: an error may be RouterOS's own timeout,
+# with the command still running.
+landed() { [ "$(jq -r .ok "$1" 2>/dev/null)" = true ] && rm -f "$SD/$H-$P.inflight"; }
+quiesce() {
+	f=$SD/$H-$P.inflight
+	[ -f "$f" ] || return 0
+	t0=$(cat "$f") now=$(date +%s)
+	case "$t0" in "" | *[!0-9]*) t0=$now ;; esac
+	w=$((t0 + 75 - now))
+	if [ "$w" -gt 0 ]; then
+		echo "a container command's reply was lost: waiting ${w} s for it to finish"
+		sleep "$w"
+	fi
+	rm -f "$f"
+}
 both() { # both <subcommand> [args]: as node, then as root
 	ctr "$@"
 	ctr root "$@"
@@ -119,9 +144,13 @@ upload_ctr() {
 	want=${want%% *}
 	echo "$H ctrrm root $tag $up $hd" >>"$1" || return 1
 	centrs transfer --quickchr "$H" upload "$here/tier-r-ctr.sh" "$DROP/${up#/tmp/}" </dev/null >/dev/null 2>&1 || return 1
+	# built in $hd.new (tag, then the copy), renamed into place: $hd never
+	# exists without its tag, and rm-owned sweeps a $hd.new left halfway
+	inflight
 	centrs execute --quickchr "$H" --yes --timeout 65s \
-		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd && (echo $tag > $hd/.owner || /usr/bin/rmdir $hd) && /usr/bin/test -f $hd/.owner && /usr/bin/cp -P $up $hd/tier-r-ctr.sh && /usr/bin/test ! -L $hd/tier-r-ctr.sh && /usr/bin/sha256sum $hd/tier-r-ctr.sh; /usr/bin/rm -f $up\"" \
+		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd.new && echo $tag > $hd.new/.owner && /usr/bin/cp -P $up $hd.new/tier-r-ctr.sh && /usr/bin/test ! -L $hd.new/tier-r-ctr.sh && /usr/bin/mv -T $hd.new $hd && /usr/bin/sha256sum $hd/tier-r-ctr.sh; /usr/bin/rm -f $up\"" \
 		--json </dev/null >"$out" 2>&1
+	landed "$out"
 	ok || {
 		show
 		return 1
@@ -179,6 +208,7 @@ teardown() {
 		return 0
 	}
 	say "teardown (undo $STATE, last first)"
+	quiesce
 	rev=$STATE.rev left=$STATE.left
 	if ! sed '1!G;h;$!d' "$STATE" >"$rev" || ! : >"$left"; then
 		echo "teardown FAILED: could not read $STATE or write beside it; nothing undone"
@@ -247,7 +277,7 @@ teardown)
 	;;
 run) ;;
 *)
-	sed -n '2,33p' "$0"
+	sed -n '2,36p' "$0"
 	exit 2
 	;;
 esac

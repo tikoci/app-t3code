@@ -622,14 +622,20 @@ Clean-up follows tier U, with a stricter journal:
 - Every RouterOS item is journalled *before* it is added, by a name,
   comment or service name that carries the run's tag. Teardown removes
   exactly the items with that value, then checks that none is left.
-- Container directories are tagged in `.owner`, and the helper's hash is
-  checked before it runs.
-- BIRD is found by its exact arguments in `/proc` (`-c` and this run's
-  `b.conf`), not by its pid file, which is empty while BIRD starts. A stop
-  counts only once no such process is left. A path stays pending, and keeps
-  its journal entry, in three cases: while a helper step for it still runs,
-  while it is a directory without its `.owner` yet, or while its BIRD
-  runs.
+- Container directories are built under a `.new` name, get their
+  `.owner` tag, and only then are renamed into place, so a directory
+  never exists without its tag. Teardown sweeps a `.new` left halfway, but
+  only if it holds nothing but this run's tag and the helper.
+- The helper's hash is checked before it runs.
+- The host marks each container call as in flight until its reply lands.
+  If a reply is lost, teardown first waits 75 s, longer than any step
+  takes. A path stays pending, and keeps its journal entry, while a helper
+  step for it still runs.
+- BIRD is stopped and checked by its exact argv in `/proc`: the wrapper's
+  or the payload binary's `-c <dir>/b.conf -s <dir>/ctl`, compared byte for
+  byte, not by its pid file, which is empty while BIRD starts. A stop
+  counts only once no such process is left, and a directory whose BIRD
+  still runs is never removed.
 
 Two things teardown can't undo: the host's `/ip/neighbor` rows for the
 container's announcements, which age out by themselves, and the DHCP
