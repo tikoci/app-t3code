@@ -34,8 +34,8 @@
 # teardown starts, and a path a step still works on stays pending. BIRD is
 # stopped and checked by its exact argv. Teardown keeps the entries it
 # could not undo in $STATE (and fails); `teardown` replays them, and refuses
-# if CTR or DROP differ from what the journal recorded. What it
-# can't undo: the host's /ip/neighbor rows for the container's announcements,
+# if CTR or DROP differ from what the journal recorded, or if it records
+# none. What it can't undo: the host's /ip/neighbor rows for the container's announcements,
 # which age out by themselves (LLDP TTL 120 s), and the DHCP server's offer,
 # which makes no lease.
 set -u
@@ -48,7 +48,7 @@ P_IP=${P_IP:-172.31.77.2}  # peer, on the link
 H_IP=${H_IP:-172.18.0.1}   # host, on the app bridge
 C_IP=${C_IP:-172.18.0.2}   # container
 SD=${XDG_STATE_HOME:-$HOME/.local/state}/tier-r
-STATE=$SD/$H-$P.state
+STATE=$SD/$H,$P.state # ",": quickchr names don't use it, so "$H," keys one host
 here=$(cd "$(dirname "$0")" && pwd)
 tag=$(date +%s)$(od -An -N2 -tu2 /dev/urandom | tr -dc 0-9)
 out=$(mktemp)
@@ -123,19 +123,19 @@ ctr() {
 # every step is sized well under RouterOS's 60 s reply limit, so 75 s after
 # the latest lost call nothing of it can still run. A later successful call
 # doesn't clear an earlier loss.
-inflight() { date +%s >"$SD/$H-$P.cur" || die "could not write the in-flight mark"; }
+inflight() { date +%s >"$SD/$H,$P.cur" || die "could not write the in-flight mark"; }
 landed() {
 	# a failure here stops dispatching (callers die): the next call would
 	# overwrite .cur, the only record of this one
 	if [ "$(jq -r .ok "$1" 2>/dev/null)" = true ]; then
-		rm -f "$SD/$H-$P.cur"
+		rm -f "$SD/$H,$P.cur"
 	else
-		mv -f "$SD/$H-$P.cur" "$SD/$H-$P.lost"
+		mv -f "$SD/$H,$P.cur" "$SD/$H,$P.lost"
 	fi
 }
 quiesce() {
 	# a .cur left by an interrupt counts as lost too; take the latest time
-	t0=$(cat "$SD/$H-$P.cur" "$SD/$H-$P.lost" 2>/dev/null | sort -n | tail -1)
+	t0=$(cat "$SD/$H,$P.cur" "$SD/$H,$P.lost" 2>/dev/null | sort -n | tail -1)
 	[ -n "$t0" ] || return 0
 	now=$(date +%s)
 	case "$t0" in *[!0-9]*) t0=$now ;; esac
@@ -144,7 +144,7 @@ quiesce() {
 		echo "a container command's reply was lost: waiting ${w} s for it to finish"
 		sleep "$w"
 	fi
-	rm -f "$SD/$H-$P.cur" "$SD/$H-$P.lost"
+	rm -f "$SD/$H,$P.cur" "$SD/$H,$P.lost"
 }
 both() { # both <subcommand> [args]: as node, then as root
 	ctr "$@"
@@ -198,8 +198,8 @@ undo() {
 	cmd)
 		ros "$1" "$3"
 		ok ;;
-	target) # rest: <container> <drop path>: checked before the replay; kept while anything else is
-		[ ! -s "$left" ] ;;
+	target) # rest: <container> <drop path>: checked before the replay, re-added at the end while anything is left
+		return 0 ;;
 	*)
 		echo "unknown journal entry: $*"
 		return 1 ;;
@@ -223,9 +223,19 @@ teardown() {
 		echo "no state file $STATE: nothing to undo"
 		return 0
 	}
-	t=$(awk '$2=="target" {print $3 " " $4; exit}' "$STATE") || t="?"
-	if [ -n "$t" ] && [ "$t" != "$CTR $DROP" ]; then
-		echo "teardown REFUSED: $STATE is for container and drop path $t, not $CTR $DROP; rerun with CTR and DROP set to match"
+	# the journal is bound to the container and drop path it was recorded
+	# for; an empty one (interrupted before the record) has nothing to send
+	tl=$(grep -m1 '^[^ ]* target ' "$STATE")
+	case $? in 0 | 1) ;; *)
+		echo "teardown FAILED: could not read $STATE; nothing undone"
+		return 1 ;;
+	esac
+	if [ -s "$STATE" ] && [ -z "$tl" ]; then
+		echo "teardown REFUSED: $STATE has entries but no target record; check which container it is for and add the line '$H target <container> <drop path>' at its top"
+		return 1
+	fi
+	if [ -n "$tl" ] && [ "${tl#* target }" != "$CTR $DROP" ]; then
+		echo "teardown REFUSED: $STATE is for container and drop path ${tl#* target }, not $CTR $DROP; rerun with CTR and DROP set to match"
 		return 1
 	fi
 	say "teardown (undo $STATE, last first)"
@@ -245,6 +255,8 @@ teardown() {
 		[ "$helper" = up ] && ctr root rm-owned "$tag" "/tmp/tier-r-up-$tag.sh" "/tmp/tier-r-$tag" ||
 			echo "$tdentry" >>"$left" || bad=1
 	fi
+	# keep the binding while anything is left (written last, so first again)
+	if [ -s "$left" ] && [ -n "$tl" ]; then echo "$tl" >>"$left" || bad=1; fi
 	rm -f "$out" "$out.b64" "$out.txt"
 	if [ "$bad" = 1 ]; then
 		echo "teardown INCOMPLETE: could not record what is left; $STATE is unchanged (some of it is undone)"
@@ -273,6 +285,9 @@ private_state() {
 		die "$SD must be a directory of mine with mode 0700"
 	[ ! -e "$STATE" ] || { [ -f "$STATE" ] && [ ! -L "$STATE" ] && [ -O "$STATE" ]; } ||
 		die "$STATE is not a plain file of mine"
+	case $H$P in *[,/]* | "") die "H and P must be set, without ',' or '/'" ;; esac
+	[ ! -e "$SD/$H-$P.state" ] ||
+		die "$SD/$H-$P.state is an older journal, which records no container: check it by hand, add '$H target <container> <drop path>' at its top and rename it to $STATE"
 	exec 9>"$SD/$H.lock" || die "could not open the lock"
 	flock -n 9 || die "another run or teardown on $H is going on"
 }
@@ -304,7 +319,7 @@ run) ;;
 esac
 
 private_state
-for s in "$SD/$H"-*.state; do
+for s in "$SD/$H",*.state; do
 	[ ! -e "$s" ] || [ "$s" = "$STATE" ] || die "$s exists: another run on $H did not clean up; run its teardown first"
 done
 (set -C && : >"$STATE") 2>/dev/null || die "$STATE exists: a previous run did not clean up; run 'sh tier-r.sh teardown' first"

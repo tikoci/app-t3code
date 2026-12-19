@@ -617,7 +617,10 @@ the helper upload, if the container already runs a BIRD or has a
 `proto bird` route. A failed read stops it too. Only one run or teardown
 goes on per host at a time, and a fresh run refuses while another peer's
 journal for the same host is left. The journal records the container and
-its drop path, and teardown refuses to replay against different ones.
+its drop path, and keeps that record while anything is left. Teardown
+refuses to replay against a different container or path, and refuses a
+journal that has entries but no such record. A journal emptied by an
+interrupt before the record is cleared.
 The peer's OSPF prefix, `10.77.77.0/24`, sits on a loopback bridge that is
 a passive interface in the area, so nothing else on the peer is
 redistributed.
