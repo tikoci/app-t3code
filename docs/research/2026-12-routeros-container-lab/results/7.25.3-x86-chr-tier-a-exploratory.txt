@@ -1,0 +1,197 @@
+# RouterOS 7.25.3 x86 CHRs (up016, peer7), 2026-12-19: #7 phase 3, tier A,
+# exploratory observations that tier-a.sh does not reproduce. All are
+# interactive steps in the session before the scripted run: small scripts
+# uploaded into the container's /tmp and run through
+#   centrs execute --quickchr up016 '/container/shell app-t3code [user=root] cmd="sh -c ..."'
+# (output base64-encoded, as in the probes), then removed. Their RouterOS
+# items carried comment=lab7-explore (or fixed lab7 names) and were removed
+# afterwards (block 9). Output verbatim except where a block says
+# otherwise; "..." marks lines cut. The scripted evidence is
+# 7.25.3-x86-chr-tier-a.txt.
+
+## 1. What the kernel has: tunnel modules and crypto (as root)
+$ grep -E -o '^[a-z0-9_]+' /proc/modules | grep -E 'tun|gre|ipip|sit|vxlan|l2tp|ppp|xfrm|esp|...' | sort
+af_key ip6_tables ip6_udp_tunnel nf_conncount nf_conntrack_ftp nf_conntrack_h323 nf_conntrack_ipv4
+nf_conntrack_ipv6 nf_conntrack_netlink nf_conntrack_pptp nf_conntrack_sip nf_conntrack_tftp
+nf_defrag_ipv4 nf_dup_ipv4 nf_dup_ipv6 nf_dup_netdev nf_log_common nf_log_ipv4 nf_log_ipv6 nf_nat
+nf_nat_ftp nf_nat_h323 nf_nat_pptp nf_nat_sip nf_nat_tftp nf_reject_ipv4 nf_reject_ipv6
+nf_socket_ipv4 nf_socket_ipv6 nf_synproxy_core nf_tables nf_tables_set nf_tproxy_ipv4
+nf_tproxy_ipv6 nft_tunnel nft_xfrm ppp_deflate ppp_generic ppp_mppe pppoe pppoefp pppox sch_rate
+tun udp_tunnel vxlan2 xfrm_algo xfrm_interface xfrm_user
+# No esp4/esp6, l2tp_*, gre, ipip, sit, wireguard, 8021q, macvlan, dummy, bonding.
+$ grep '^name' /proc/crypto | sort -u   (one line per name; joined here)
+__cbc(aes) __ctr(aes) __ecb(aes) __gcm(aes) __rfc4106(gcm(aes)) __xts(aes) aes blake2s-128
+blake2s-160 blake2s-224 blake2s-256 cbc(aes) cbc(des) cbc(des3_ede) cipher_null compress_null
+crc32c crct10dif ctr(aes) ctr(des3_ede) des des3_ede dh digest_null ecb(aes) ecb(arc4)
+ecb(cipher_null) ecb(des3_ede) gcm(aes) ghash hmac(md5) hmac(sha1) hmac(sha256) hmac(sha384)
+hmac(sha512) jitterentropy_rng lzo lzo-rle md5 rfc3686(ctr(aes)) rfc4106(gcm(aes)) sha1 sha224
+sha256 sha384 sha512 stdrng xts(aes)
+# The algorithms an ESP state needs are there; the ESP protocol handler is not:
+$ ip xfrm state add src 172.18.0.2 dst 172.18.0.1 proto esp spi 0x1234 mode tunnel enc 'cbc(aes)' <key> auth 'hmac(sha256)' <key>
+RTNETLINK answers: Protocol not supported
+$ ip xfrm state add ... proto esp spi 0x1235 mode tunnel aead 'rfc4106(gcm(aes))' <key> 128
+RTNETLINK answers: Protocol not supported
+# The module count was 229 here; phase 1 (2026-12-14, an earlier boot)
+# counted 215. Which modules were added since, and what loaded them, wasn't
+# compared.
+
+## 2. VXLAN to the peer: why the masquerade's conntrack entries outlived the accept rule
+# peer7 had vteps 172.31.77.1 and 172.18.0.2 on its VXLAN (vni 43) at first.
+# With only the app's masquerade, the peer received the container's frames
+# (9 packets) and sent nothing that reached the container. Then the static
+# rule on up016:
+up016> /ip/firewall/nat/add chain=srcnat action=accept src-address=172.18.0.2 dst-address=172.31.77.2 comment=lab7-explore place-before=0
+# and ping over the VXLAN still failed (ARP). A capture in the container
+# (tcpdump -e on veth-app-t3code, as root) showed the container's frames
+# leaving, and the peer's flooded MNDP, CDP and LLDP frames arriving from
+# 172.31.77.2 to 172.18.0.2:4789; no ARP reply. The peer's FDB:
+peer7> /interface/vxlan/fdb/print
+0  lab7vx     172.18.0.2   5A:F0:27:32:AD:C7
+1  lab7vx     172.31.77.1  FA:98:0B:C2:C9:A3
+2  lab7vx     172.31.77.1  7E:6A:0A:7E:62:90
+3  lab7vx     172.31.77.1  FE:E0:8B:0F:22:25
+# FE:E0:... was the container's MAC in that run, learned at the host's link
+# address. A sniffer on the peer's ether2 (filter-port=4789) during the next
+# ping showed both kinds of source at once:
+ 0  0.517383  ether2     172.31.77.1:49878  172.31.77.2:4789  udp    92    0
+ 1  0.517444  ether2     172.31.77.2:45939  172.31.77.1:4789  udp    92    0
+ 2  0.536656  ether2     172.31.77.1:47081  172.31.77.2:4789  udp   140    0
+ 3  1.126626  ether2     172.18.0.2:53809   172.31.77.2:4789  udp   136    0
+ ...
+ 7  2.186709  ether2     172.18.0.2:58836   172.31.77.2:4789  udp   140    0
+# Linux picks a VXLAN source port from a hash of the inner frame, so the
+# container's ARP broadcasts left from 49878 in every run, and the frames
+# from 49878 and 47081 still matched conntrack entries made under the
+# masquerade:
+up016> /ip/firewall/connection (UDP, dst-port 4789; fields cut)
+src 172.18.0.2:49878 -> 172.31.77.2:4789  srcnat=true  reply-dst 172.31.77.1:49878  orig-packets 21  timeout 19s
+src 172.18.0.2:47081 -> 172.31.77.2:4789  srcnat=true  reply-dst 172.31.77.1:47081  orig-packets 14  timeout 17s
+src 172.18.0.2:53809 -> 172.31.77.2:4789  srcnat=false                              orig-packets 1   timeout 17s
+# udp-timeout is 30 s and each run refreshed them. After
+up016> /ip/firewall/connection/remove [find where protocol=udp and dst-port=4789]
+# the next ping over the VXLAN got 3 of 3 replies. The script removes only
+# the container -> peer entries, and the peer there has no 172.31.77.1 vtep.
+
+## 3. OpenVPN to RouterOS: the client needs `cipher` as well as `data-ciphers`
+# Client options --data-ciphers AES-256-GCM --auth SHA256, no --cipher.
+# The client verified the server certificate, then stalled; the peer logged:
+ 2026-12-19 18:24:40 ovpn,info connection established from 172.18.0.2, port: 38192 to 172.31.77.2
+ 2026-12-19 18:24:40 ovpn,info <172.18.0.2>: disconnected <unknown cipher alg or key size>
+ 2026-12-19 18:24:40 ovpn,info <172.18.0.2>: disconnected <wrong OVPN data>
+# With --cipher AES-256-GCM added, it connected ("using encoding -
+# AES-256-GCM/[null-digest]"). The probe sets both.
+
+## 4. strongSwan's charon from the vpn payload: plugins by preload, not plugindir
+# A strongswan.conf with `charon { plugindir = <payload>/usr/lib/ipsec/plugins }`
+# made no difference: every plugin failed with
+00[LIB] plugin 'random': failed to load - random_plugin_create not found and no plugin file available
+...
+00[DMN] initialization failed - aborting charon
+# Preloading libstrongswan, libcharon and the plugins (LD_PRELOAD, the same
+# way the swanctl wrapper does) worked:
+00[LIB] created TUN device: ipsec0
+00[LIB] loaded plugins: charon random nonce openssl pem pkcs1 x509 pubkey revocation constraints kernel-libipsec kernel-netlink socket-default vici updown
+# `swanctl --load-all --file <path>` is not an option of this swanctl (it
+# printed its usage); SWANCTL_DIR=<dir> with <dir>/swanctl.conf works.
+# swanctl.conf needs one setting per line: `local { auth = psk id = ... }`
+# on one line loaded no connection.
+# Also run once with charon's own routes (install_routes = yes, the default)
+# and no NAT on the way (the accept rule of block 2 in place, the peer's
+# peer address 172.18.0.2/32): the CHILD_SA came up, charon put
+#   10.77.77.0/24 dev ipsec0 table 220 proto static src 10.88.88.1
+# in its table, and ping over it got 3 of 3. Then through the masquerade
+# (rule disabled, peer address 172.31.77.1/32): also up, 3 of 3. The probe
+# turns charon's routes off and adds one to ipsec0 itself, so the route
+# goes away with the device.
+
+## 5. WireGuard in user space: wireguard-go, built on the lab host (not in the image)
+# Kernel WireGuard is refused ("Unknown device type", phase 1 and the
+# probe's link matrix). On orca, Go 1.27.5 through mise (not installed globally):
+$ git clone --depth 1 --branch 0.0.20250522 https://git.zx2c4.com/wireguard-go src   # f333402bd9cb
+$ GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 mise exec go@1.27.5 -- go build -trimpath -ldflags='-s -w' -o wireguard-go .
+b023caf1e263891286c5cfc033d444e5f52a0496f76bf6349e8f977e679e3494  wireguard-go   (3317920 bytes)
+# centrs transfer's REST/native path caps uploads at 60 KB (larger ones need
+# sftp, which these CHRs' quickchr login doesn't have), so the container
+# fetched it from a listener on orca's loopback through QEMU's user network
+# (10.0.2.2 is the lab host): python3 -m http.server --bind 127.0.0.1 8765.
+$ curl -s -o /opt/lab7wg/wireguard-go http://10.0.2.2:8765/wireguard-go; sha256sum ...
+b023caf1e263891286c5cfc033d444e5f52a0496f76bf6349e8f977e679e3494  /opt/lab7wg/wireguard-go
+# peer7: /interface/wireguard/add name=lab7wg listen-port=13231,
+# 10.45.0.1/30, a peer with the container's public key (wg genkey/pubkey in
+# the container) and allowed-address=10.45.0.2/32. In the container, as root:
+$ WG_PROCESS_FOREGROUND=1 timeout 30 /opt/lab7wg/wireguard-go lab7wg &
+$ wg set lab7wg private-key <file> peer <peer7's key> endpoint 172.31.77.2:13231 allowed-ips 10.45.0.0/30 persistent-keepalive 5
+$ ip addr add 10.45.0.2/30 dev lab7wg; ip link set lab7wg up; ping -c 3 -W 2 10.45.0.1
+3 packets transmitted, 3 received, 0% packet loss, time 2105ms
+$ wg show lab7wg
+  latest handshake: 2 seconds ago
+  transfer: 476 B received, 564 B sent
+# As node, after root made a persistent tun `lab7wg` owned by node (as the
+# probe does for OpenVPN) and a /var/run/wireguard owned by node:
+ERROR: (lab7wg) 2026/12/19 18:28:40 Failed to create TUN device: failed to set MTU of TUN device: operation not permitted
+# wireguard-go sets the MTU at start, which needs CAP_NET_ADMIN even on a
+# tun the user owns. The accept rule of block 2 was still in place, so the
+# peer saw the container's own address; WireGuard through the masquerade
+# was not tried. Blocks 3 and 8 ran with that rule in place too.
+
+## 6. ZeroTier: the daemon as root comes online and makes its tap
+$ timeout 45 zerotier-one -p9994 /tmp/lab7zt &    # a throwaway home, removed after
+after 6s: 200 info 1.16.2 ONLINE
+$ zerotier-cli -D/tmp/lab7zt -p9994 join 8056c2e21c000001
+200 join OK
+200 listnetworks 8056c2e21c000001  02:26:c8:1a:bc:b8 REQUESTING_CONFIGURATION PRIVATE ztmjfmfyq5 -
+23: ztmjfmfyq5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 2800 qdisc pfifo_fast state UNKNOWN ...
+# The network id is ZeroTier's old public test network, used only to see the
+# tap appear; it never got a configuration. A network with RouterOS's own
+# ZeroTier (/zerotier, or its controller) was not tried, and neither was
+# the daemon as node.
+
+## 7. /dev/ppp: present in a privileged container, absent in the app
+# The app (unprivileged), as root: no /dev/ppp; `mknod /tmp/x c 108 0` gives
+# "Operation not permitted" (also the probe's links step).
+# lab-alpine-priv (alpine:3.22, privileged=yes; phase 1), started for this, as root:
+crw-------    1 root     root      108,   0 Dec 19 02:03 /dev/ppp
+$ mknod /tmp/ppp c 108 0 && ls -l /tmp/ppp
+crw-rw-rw-    1 root     root      108,   0 Dec 19 18:29 /tmp/ppp
+$ exec 3<>/tmp/ppp
+/bin/sh: can't create /tmp/ppp: Permission denied
+$ exec 3<>/dev/ppp && echo DEVPPP-OPEN-OK
+DEVPPP-OPEN-OK
+$ grep ppp /proc/devices
+108 ppp
+# Phase 1 (2026-12-14) found no /dev/ppp in privileged mode either; on this
+# boot (up016 started 02:01) it was there. The host's ppp modules were loaded
+# this time (block 1). The node made with mknod could be made but not
+# opened; the device cgroup is the likely reason, not checked. No pppd was
+# run: the image has none, and privileged mode for the app means new YAML
+# (a volume wipe). lab-alpine-priv was stopped again afterwards.
+
+## 8. OpenVPN, RouterOS as client, by hand first
+# The probe's ovsrv-start was tried first with an inline script: openvpn
+# TCP server as root, self-signed EC certificate made with openssl in the
+# container, verify-client-cert none, auth-user-pass-verify /bin/true.
+up016> /interface/ovpn-client/add name=lab7ovc connect-to=172.18.0.2 port=1194 protocol=tcp mode=ip user=lab7 password=x cipher=aes256-gcm auth=sha256 verify-server-certificate=no add-default-route=no
+         status: connected
+       encoding: AES-256-GCM/SHA256
+  local-address: 10.46.0.2
+    sent=3 received=3 packet-loss=0% min-rtt=281us avg-rtt=391us
+# The same as the scripted run (host to container is never NATed). RouterOS's client needs `user` and
+# `password`; the container's server, as configured, accepts any.
+
+## 9. Clean-up of the exploratory items
+# peer7: IPsec policy, identity, peer, proposal and profile (lab7*), the
+# ovpn-server server, ppp secret, profile and pool, the two certificates and
+# the exported CA file, the WireGuard interface, its peer and address, the
+# VXLAN, its vteps and address, and the bridge lab7lo (one .rsc, imported
+# and deleted). up016: the NAT accept rule, the VXLAN, vtep and address.
+# Container: /opt/lab7wg, the uploaded scripts, /tmp/lab7*. Afterwards:
+peer7> /interface/print terse where name~"lab7"
+(nothing)
+up016> /ip/firewall/nat/print
+0   ;;; lab
+    chain=srcnat action=masquerade src-address=172.31.99.0/24
+1 D ;;; app internal network masquerade rule to allow outgoing traffic be routed back
+    chain=srcnat action=masquerade in-interface=internal
+2 D ;;; app t3code redirect to web
+    chain=dstnat action=dst-nat to-addresses=172.18.0.2 to-ports=3773 protocol=tcp dst-address=10.0.2.15 dst-port=3773
+# The "lab" masquerade (172.31.99.0/24) predates this session.

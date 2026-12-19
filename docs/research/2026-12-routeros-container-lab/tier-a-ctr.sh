@@ -1,0 +1,504 @@
+#!/bin/sh
+# Container side of #7 phase 3, tier A (interface and tunnel admin). Runs
+# inside app-t3code through /container/shell; tier-a.sh uploads it and calls
+# one subcommand at a time, each well under RouterOS's ~60 s reply limit,
+# as node and, where root is the question, again as root.
+#
+# Root gets a clean environment and a system PATH from tier-a.sh, so it
+# names the payload tools by their full path ($T). Those tools live under
+# /data, which node owns: root running them trusts node, which in this lab
+# is the probe itself (README, tier R finding 3). Every directory a step
+# writes is published with the run's tag in .owner (newdir) and removed
+# only if the tag matches (rm-owned). Every link a step makes is named
+# l7<sid>... and carries the alias lab7-<tag>; links-rm deletes exactly
+# those. Every process a step starts in the background runs under
+# `timeout` (at most 50 s), so nothing it starts outlives a lost reply by
+# more than tier-a.sh's 75 s wait; the one that spans steps (the OpenVPN
+# server) is also stopped by ovsrv-stop, matched by its exact config path.
+#
+#   tier-a-ctr.sh clean <sid>  (as root: exit 1 if links l7<sid>*, ipsec0, or a charon or openvpn exist)
+#   tier-a-ctr.sh info
+#   tier-a-ctr.sh links <tag> <sid> <dir>  (link types, xfrm, /dev/ppp mknod in a new <dir>, nft, tc)
+#   tier-a-ctr.sh secrets <tag> <dir>      (as node: a new 0700 <dir> for the host's uploads)
+#   tier-a-ctr.sh ovpn-client <tag> <secdir> <dir> <server> <ping-ip> [<tun>]
+#   tier-a-ctr.sh tun-make <tag> <sid> <addr/len>  (as root: persistent tun l7<sid>t owned by node)
+#   tier-a-ctr.sh ovsrv-start <tag> <dir>  (as root: OpenVPN TCP server, left running at most 50 s)
+#   tier-a-ctr.sh ovsrv-stop <tag> <dir>
+#   tier-a-ctr.sh ipsec <tag> <secdir> <dir> <peer-ip> <local-ip> <remote-ts> <ping-ip>
+#   tier-a-ctr.sh vxlan <tag> <sid> <sfx> <vni> <remote> <addr/len> <ping-ip>
+#   tier-a-ctr.sh links-rm <tag> <sid>  (as root: delete links l7<sid>* whose alias is lab7-<tag>)
+#   tier-a-ctr.sh rm-owned <tag> <path>...
+#   tier-a-ctr.sh b64 <any of the above>  (output base64-encoded, then a last line rc=<exit status>)
+T=${T:-/data/.local/share/t3code-tools/bin} # overridable for local fixtures; root runs with env -i
+IF=veth-app-t3code
+step() { printf '\n--- %s\n' "$*"; }
+# newdir <tag> <dir> [mode]: publish <dir> with the run's tag already in
+# .owner: built as <dir>.new, then renamed into place, so <dir> never exists
+# without its tag. Exit 3 if <dir> or <dir>.new exists.
+newdir() {
+	if [ -e "$2" ] || [ -L "$2" ] || ! mkdir -m "${3:-755}" "$2.new" 2>/dev/null; then
+		echo "$2 or $2.new exists: not this run's, left alone"
+		exit 3
+	fi
+	if ! { echo "$1" >"$2.new/.owner" && mv -T --update=none-fail "$2.new" "$2" && tagged "$1" "$2"; }; then
+		echo "could not publish $2"
+		exit 1
+	fi
+}
+# tagged <tag> <dir>: <dir> is a directory (not a link) whose .owner is a
+# regular file holding <tag>
+tagged() { [ -d "$2" ] && [ ! -L "$2" ] && [ -f "$2/.owner" ] && [ ! -L "$2/.owner" ] && [ "$(cat "$2/.owner")" = "$1" ]; }
+# rm_tagged <dir>: contents first, .owner last, then the directory
+rm_tagged() {
+	find "$1" -mindepth 1 ! -path "$1/.owner" -delete && rm -f "$1/.owner" && rmdir "$1"
+}
+# empty_tagname <tag> <dir>: an empty directory whose name carries the tag
+# (what an interrupted rm_tagged leaves last)
+empty_tagname() {
+	[ -d "$2" ] && [ ! -L "$2" ] && case ${2##*/} in *"$1"*) true ;; *) false ;; esac && [ -z "$(ls -A "$2")" ]
+}
+# argv_has <pid> <word>: /proc/<pid>/cmdline has <word> as one whole argument
+argv_has() { { tr '\0' '\n' <"/proc/$1/cmdline"; } 2>/dev/null | grep -qxF -- "$2"; }
+# env_has <pid> <VAR=value>: the process environment has that exact entry (root only)
+env_has() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -qxF -- "$2"; }
+# procs <how> <match>: pids other than this shell and its ancestors whose
+# argv (how=argv) or environment (how=env) has <match>; <match> always
+# holds a path with the run's tag, so nothing outside the run matches
+procs() {
+	me=$(awk '$1 == "PPid:" {print $2}' /proc/self/status)
+	anc=" " ap=$me
+	while [ -n "$ap" ] && [ "$ap" -gt 1 ]; do
+		anc="$anc$ap "
+		ap=$(awk '$1 == "PPid:" {print $2}' "/proc/$ap/status" 2>/dev/null)
+	done
+	for pd in /proc/[0-9]*; do
+		p=${pd#/proc/}
+		case "$anc" in *" $p "*) continue ;; esac
+		if [ "$1" = env ]; then env_has "$p" "$2" || continue; else argv_has "$p" "$2" || continue; fi
+		echo "$p"
+	done
+}
+# helper_busy <tag> <path>: a step of this script for <path> still runs
+# (another invocation with <tag> and <path> as arguments)
+helper_busy() {
+	for p in $(procs argv "$2"); do
+		argv_has "$p" "$1" && { tr '\0' '\n' <"/proc/$p/cmdline"; } 2>/dev/null | grep -q '/tier-a-ctr\.sh$' && return 0
+	done
+	return 1
+}
+# stop_procs <how> <match> <what>: TERM, then KILL, whatever matches; exit 1
+# if something still does
+stop_procs() {
+	ps_=$(procs "$1" "$2")
+	[ -n "$ps_" ] || return 0
+	# shellcheck disable=SC2086 # one pid per word
+	kill -TERM $ps_ 2>/dev/null
+	i=0
+	while [ -n "$(procs "$1" "$2")" ] && [ "$i" -lt 6 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	ps_=$(procs "$1" "$2")
+	# shellcheck disable=SC2086
+	[ -z "$ps_" ] || kill -KILL $ps_ 2>/dev/null
+	sleep 1
+	ps_=$(procs "$1" "$2")
+	[ -z "$ps_" ] || {
+		echo "STILL RUNNING: $3 ($(echo "$ps_" | tr '\n' ' '))"
+		return 1
+	}
+}
+# payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
+payload_elf() {
+	w=$(readlink -f "$T/$1") || return 1
+	p=${w%/bin/*}
+	e=$(sed -n 's|^exec "\$p\(/root/[^"]*\)".*|\1|p' "$w")
+	[ -n "$e" ] && [ -f "$p$e" ] && echo "$p$e"
+}
+# lname <sid> <sfx>: a link name of this run (IFNAMSIZ: 15 characters)
+lname() { echo "l7$1$2"; }
+# mklink <tag> <name> <ip link add args...>: add the link and give it the
+# run's alias at once; links-rm keys on both
+mklink() {
+	t=$1 n=$2
+	shift 2
+	ip link add "$n" "$@" || return 1
+	ip link set dev "$n" alias "lab7-$t" || {
+		ip link del "$n"
+		return 1
+	}
+}
+# wait_log <file> <seconds> <pattern>: wait until <pattern> appears in <file>
+wait_log() {
+	i=0
+	while [ "$i" -lt "$2" ]; do
+		grep -qE "$3" "$1" 2>/dev/null && return 0
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+case "$1" in
+b64)
+	shift
+	o=$(sh "$0" "$@" 2>&1)
+	rc=$?
+	{
+		[ -n "$o" ] && printf '%s\n' "$o"
+		echo "rc=$rc"
+	} | base64
+	;;
+clean)
+	bad=0
+	l=$(ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E "^(l7$2|ipsec0$)")
+	[ -z "$l" ] || {
+		echo "links already present: $l"
+		bad=1
+	}
+	for c in /proc/[0-9]*/comm; do
+		case "$(cat "$c" 2>/dev/null)" in charon | openvpn | wireguard-go) ;; *) continue ;; esac
+		p=${c%/comm}
+		echo "already running: $(cat "$c") (pid ${p#/proc/})"
+		bad=1
+	done
+	[ "$bad" = 0 ] && echo "no l7$2* link, no ipsec0, no charon or openvpn running"
+	exit "$bad"
+	;;
+info)
+	step "who and what"
+	id
+	grep -E '^(CapEff|CapBnd|NoNewPrivs)' /proc/self/status | tr '\t' ' '
+	ls -l /dev/net/tun /dev/ppp 2>&1
+	step "tunnel tools (vpn group payload, core)"
+	for b in openvpn swanctl pki wg wg-quick zerotier-one zerotier-cli nft; do
+		printf '%-13s %s\n' "$b" "$([ -x "$T/$b" ] && echo "$T/$b" || echo MISSING)"
+	done
+	printf '%-13s %s\n' charon "$(e=$(payload_elf swanctl) && c=${e%/usr/sbin/swanctl}/usr/lib/ipsec/charon && [ -x "$c" ] && echo "<vpn payload>/root/usr/lib/ipsec/charon" || echo MISSING)"
+	for b in ip tc openssl curl pppd xl2tpd sstpc wireguard-go boringtun; do
+		printf '%-13s %s\n' "$b" "$(command -v "$b" || echo MISSING)"
+	done
+	"$T/openvpn" --version 2>&1 | head -1
+	"$T/wg" --version 2>&1 | head -1
+	step "kernel modules the host has loaded (tunnel-related; /proc/modules)"
+	awk '{print $1}' /proc/modules | grep -E '^(tun|vxlan|gre|ip_gre|ipip|sit|ip6_tunnel|ip_vti|wireguard|l2tp|ppp|pppoe|pppox|xfrm|esp|ah4|af_key|8021q|macvlan|ipvlan|geneve|nft_tunnel|udp_tunnel|ip6_udp_tunnel)' | sort | tr '\n' ' '
+	echo
+	grep -E '^ *[0-9]+ ppp$' /proc/devices || echo "no ppp char device registered"
+	;;
+links)
+	# links <tag> <sid> <dir>: create and delete one object of each kind
+	tag=$2 sid=$3 d=$4
+	step "link types (as $(id -un)): ip link add, then del"
+	for spec in "vx:type vxlan id 4242 remote 172.18.0.1 dstport 4789 dev $IF" \
+		"gr:type gre remote 172.18.0.1 local 172.18.0.2" "gt:type gretap remote 172.18.0.1 local 172.18.0.2" \
+		"ii:type ipip remote 172.18.0.1 local 172.18.0.2" "si:type sit remote 172.18.0.1 local 172.18.0.2" \
+		"i6:type ip6tnl remote fd00::1 local fd00::2" "vt:type vti remote 172.18.0.1 local 172.18.0.2" \
+		"xf:type xfrm if_id 7" "vl:link $IF type vlan id 7" "mv:link $IF type macvlan" "iv:link $IF type ipvlan" \
+		"ge:type geneve id 7 remote 172.18.0.1" "wg:type wireguard" "du:type dummy" "bo:type bond" "br:type bridge"; do
+		sfx=${spec%%:*} args=${spec#*:}
+		n=$(lname "$sid" "$sfx") ty=$(echo "$args" | sed 's/.*type \([a-z0-9]*\).*/\1/')
+		# shellcheck disable=SC2086 # args is a word list
+		if o=$(mklink "$tag" "$n" $args 2>&1); then
+			echo "OK    $ty"
+			ip link del "$n"
+		else
+			printf 'FAIL  %-9s %s\n' "$ty" "$(echo "$o" | tail -1)"
+		fi
+	done
+	for m in tun tap; do
+		n=$(lname "$sid" "$m")
+		if o=$(ip tuntap add dev "$n" mode "$m" 2>&1) && ip link set dev "$n" alias "lab7-$tag"; then
+			echo "OK    $m (ip tuntap)"
+			ip link del "$n"
+		else
+			echo "FAIL  $m (ip tuntap): $(echo "$o" | tail -1)"
+		fi
+	done
+	step "L2TPv3 (ip l2tp add tunnel)"
+	tid=7${sid#?????}
+	ip l2tp add tunnel tunnel_id "$tid" peer_tunnel_id 7 encap udp local 172.18.0.2 remote 172.18.0.1 \
+		udp_sport 17017 udp_dport 1701 2>&1 | tail -1
+	ip l2tp show tunnel tunnel_id "$tid" 2>/dev/null | grep -q . && echo "OK    l2tp tunnel" && ip l2tp del tunnel tunnel_id "$tid"
+	step "xfrm: an ESP state (kernel IPsec SA) and a policy"
+	spi=0x7$sid
+	ip xfrm state add src 172.18.0.2 dst 172.18.0.1 proto esp spi "$spi" mode tunnel \
+		enc 'cbc(aes)' 0x00112233445566778899aabbccddeeff \
+		auth 'hmac(sha256)' 0x00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 2>&1 &&
+		echo "OK    esp state" && ip xfrm state del src 172.18.0.2 dst 172.18.0.1 proto esp spi "$spi"
+	sel="src 10.99.$((1${sid#????} % 250)).0/24 dst 10.98.0.0/24"
+	# shellcheck disable=SC2086
+	ip xfrm policy add $sel dir out tmpl src 172.18.0.2 dst 172.18.0.1 proto esp mode tunnel 2>&1 &&
+		echo "OK    policy" && ip xfrm policy del $sel dir out
+	step "/dev/ppp: mknod (char 108,0) in a new directory"
+	newdir "$tag" "$d"
+	mknod "$d/ppp" c 108 0 2>&1 && ls -l "$d/ppp"
+	step "nftables: a table with a counter rule, then delete"
+	nt=lab7$sid
+	"$T/nft" add table inet "$nt" 2>&1 && "$T/nft" add chain inet "$nt" c '{ type filter hook output priority 0; }' &&
+		"$T/nft" add rule inet "$nt" c counter && echo "OK    nft table, chain, rule" && "$T/nft" delete table inet "$nt"
+	step "tc qdiscs on $IF"
+	for q in pfifo htb prio sfq fq_codel tbf netem cake ingress clsact; do
+		case $q in tbf) a="rate 1mbit burst 32k latency 50ms" ;; netem) a="delay 1ms" ;; *) a="" ;; esac
+		# shellcheck disable=SC2086
+		if o=$(tc qdisc add dev "$IF" root $q $a 2>&1); then
+			printf 'OK %s  ' "$q"
+			tc qdisc del dev "$IF" root
+		else
+			printf 'no %s (%s)  ' "$q" "$(echo "$o" | head -1 | sed 's/^Error: //; s/\.$//')"
+		fi
+	done
+	echo
+	;;
+secrets)
+	newdir "$2" "$3" 700
+	ls -lnd "$3"
+	;;
+ovpn-client)
+	# ovpn-client <tag> <secdir> <dir> <server> <ping-ip> [<tun>]: UDP client
+	# with the CA and the user/password the host uploaded into <secdir>.
+	# With <tun> (a persistent tun root made for node), openvpn attaches to
+	# it and configures nothing (--ifconfig-noexec).
+	tag=$2 sd=$3 d=$4 srv=$5 pip=$6 tun=${7:-}
+	newdir "$tag" "$d"
+	if [ -n "$tun" ]; then dev="dev $tun
+ifconfig-noexec"; else dev="dev tun"; fi
+	cat >"$d/c.conf" <<EOF
+client
+$dev
+dev-type tun
+proto udp
+remote $srv 1194
+nobind
+ca $sd/ca.crt
+auth-user-pass $sd/ovpn.auth
+auth-nocache
+data-ciphers AES-256-GCM
+cipher AES-256-GCM
+auth SHA256
+route-noexec
+script-security 0
+connect-retry-max 1
+verb 3
+EOF
+	step "openvpn client to $srv:1194/udp (as $(id -un)${tun:+, on $tun})"
+	timeout 25 "$T/openvpn" --config "$d/c.conf" >"$d/log" 2>&1 &
+	wait_log "$d/log" 15 'Initialization Sequence Completed|ERROR|Exiting' || echo "(no result in 15 s)"
+	grep -E 'Peer Connection Initiated|TUNSETIFF|TUN/TAP device|net_addr_v4_add|Data Channel: cipher|Initialization Sequence|ERROR|Exiting' "$d/log" |
+		cut -c21- | head -8
+	if grep -q 'Initialization Sequence Completed' "$d/log"; then
+		ip -4 -br addr show dev "${tun:-tun0}" 2>&1
+		if [ -z "$tun" ]; then
+			ping -c3 -W2 "$pip" 2>&1 | tail -2
+		else
+			echo "HTTP through the tunnel (curl, no raw socket): $(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://$pip/")"
+		fi
+	fi
+	stop_procs argv "$d/c.conf" openvpn
+	;;
+tun-make)
+	# as root: a persistent tun that node may attach to, with its address
+	n=$(lname "$3" t)
+	ip tuntap add dev "$n" mode tun user node && ip link set dev "$n" alias "lab7-$2" &&
+		ip addr add "$4" dev "$n" && ip link set "$n" up || exit 1
+	echo "$n: $(ip -d link show "$n" | grep -o 'tun type tun.*persist on user [a-z0-9]*' | sed 's/ pi off vnet_hdr off//')"
+	;;
+ovsrv-start)
+	# as root: an OpenVPN TCP server on 1194 with a throwaway self-signed
+	# certificate. It accepts any user and password (auth-user-pass-verify
+	# /bin/true): RouterOS's client always sends both. It exits by itself
+	# after 50 s (timeout); ovsrv-stop ends it earlier.
+	tag=$2 d=$3
+	newdir "$tag" "$d" 700
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$d/key.pem" \
+		-out "$d/cert.pem" -days 1 -subj /CN=lab7-ctr >/dev/null 2>&1 || {
+		echo "openssl: could not make the certificate"
+		exit 1
+	}
+	cat >"$d/s.conf" <<EOF
+mode server
+tls-server
+proto tcp-server
+port 1194
+dev tun
+topology subnet
+ifconfig 10.46.0.1 255.255.255.0
+ifconfig-pool 10.46.0.2 10.46.0.9
+push "topology subnet"
+route-gateway 10.46.0.1
+ca $d/cert.pem
+cert $d/cert.pem
+key $d/key.pem
+dh none
+verify-client-cert none
+username-as-common-name
+auth-user-pass-verify /bin/true via-env
+script-security 2
+data-ciphers AES-256-GCM
+cipher AES-256-GCM
+auth SHA256
+verb 3
+EOF
+	step "openvpn server, TCP 1194 (as $(id -un))"
+	timeout 50 "$T/openvpn" --config "$d/s.conf" >"$d/log" 2>&1 &
+	wait_log "$d/log" 10 'Initialization Sequence Completed|ERROR|Exiting'
+	grep -E 'TCPv4_SERVER link local|TUN/TAP device|net_addr_v4_add|Initialization Sequence|ERROR|Exiting' "$d/log" | cut -c21-
+	grep -q 'Initialization Sequence Completed' "$d/log"
+	;;
+ovsrv-stop)
+	tag=$2 d=$3
+	if helper_busy "$tag" "$d"; then
+		echo "a step for $d is still running: kept for a later teardown"
+		exit 1
+	fi
+	if [ -e "$d" ] && ! tagged "$tag" "$d" && ! empty_tagname "$tag" "$d"; then
+		echo "$d is not this run's ($tag): left alone"
+		exit 0
+	fi
+	[ -f "$d/log" ] && grep -E 'authentication succeeded|Peer Connection Initiated|primary virtual IP|Data Channel: cipher' "$d/log" | cut -c21- | head -5
+	stop_procs argv "$d/s.conf" "openvpn server" || exit 1
+	echo "openvpn server from $d: not running"
+	;;
+ipsec)
+	# ipsec <tag> <secdir> <dir> <peer-ip> <local-ip> <remote-ts> <ping-ip>:
+	# IKEv2 with a PSK (from <secdir>/psk) through charon with
+	# kernel-libipsec (ESP in user space over a TUN device, ipsec0), because
+	# the kernel refuses ESP states. charon loads its plugins by LD_PRELOAD
+	# (their directory is compiled in, as for the swanctl wrapper), installs
+	# no routes (one route to ipsec0, added here, goes with the device), and
+	# is stopped before the step ends; timeout bounds it anyway.
+	tag=$2 sd=$3 d=$4 peer=$5 lip=$6 rts=$7 pip=$8
+	newdir "$tag" "$d" 700
+	e=$(payload_elf swanctl) || {
+		echo "no vpn payload (swanctl)"
+		exit 1
+	}
+	R=${e%/usr/sbin/swanctl}
+	psk=$(cat "$sd/psk") || exit 1
+	cat >"$d/strongswan.conf" <<EOF
+charon {
+  load_modular = no
+  install_routes = no
+  install_virtual_ip = no
+  filelog { log { path = $d/charon.log
+    default = 1
+    ike = 1 } }
+  plugins { vici { socket = unix://$d/charon.vici } }
+}
+EOF
+	cat >"$d/swanctl.conf" <<EOF
+connections {
+  lab7 {
+    version = 2
+    remote_addrs = $peer
+    local_addrs = $lip
+    proposals = aes256-sha256-modp2048
+    local {
+      auth = psk
+      id = $lip
+    }
+    remote {
+      auth = psk
+      id = $peer
+    }
+    children {
+      lab7 {
+        local_ts = $lip/32
+        remote_ts = $rts
+        esp_proposals = aes256-sha256
+      }
+    }
+  }
+}
+secrets {
+  ike-lab7 {
+    secret = $psk
+  }
+}
+EOF
+	pl=libstrongswan.so.0:libcharon.so.0
+	for p in random nonce openssl pem pkcs1 x509 pubkey revocation constraints kernel-libipsec kernel-netlink socket-default vici; do
+		pl=$pl:libstrongswan-$p.so
+	done
+	step "charon with kernel-libipsec (as $(id -un))"
+	LD_LIBRARY_PATH=$R/usr/lib/ipsec:$R/usr/lib/ipsec/plugins:$R/usr/lib/x86_64-linux-gnu LD_PRELOAD=$pl \
+		STRONGSWAN_CONF=$d/strongswan.conf timeout 40 "$R/usr/lib/ipsec/charon" >"$d/out" 2>&1 &
+	wait_log "$d/charon.log" 8 'loaded plugins|initialization failed' || sleep 1
+	grep -h -E 'TUN|loaded plugins|critical|unmet|initialization failed|unable to|not permitted' "$d/charon.log" "$d/out" 2>/dev/null |
+		grep -v "failed to load - " | sed 's/^[A-Z][a-z]* [0-9: ]*//' | sort -u | head -8
+	# swanctl's own plugin list names plugins the payload lacks; it says so
+	# on every call (and about absent credential directories), so drop that
+	sw() {
+		SWANCTL_DIR=$d STRONGSWAN_CONF=$d/strongswan.conf "$T/swanctl" "$@" --uri "unix://$d/charon.vici" 2>&1 |
+			grep -v -E "failed to load - |^opening directory '$d/"
+	}
+	if [ -S "$d/charon.vici" ] && [ -n "$(procs env "STRONGSWAN_CONF=$d/strongswan.conf")" ]; then
+		sw --load-all | grep -E 'loaded connection|successfully|fail'
+		step "swanctl --initiate (IKEv2 to $peer)"
+		sw --initiate --child lab7 --timeout 15 | grep -E 'NAT|established|selected proposal|initiate|fail' | sed 's/^\[[A-Z]*\] //'
+		if ip link show ipsec0 >/dev/null 2>&1; then
+			ip route add "$rts" dev ipsec0 src "$lip" 2>&1
+			ping -c3 -W2 "$pip" 2>&1 | tail -2
+			sw --list-sas | grep -E 'ESTABLISHED|INSTALLED|in  |out ' | sed 's/^ *//; s/\(in\|out\)  *[0-9a-f]*,/\1 <spi>,/' | head -4
+			sw --terminate --ike lab7 --timeout 5 >/dev/null 2>&1
+		fi
+	else
+		echo "charon is not running with a control socket"
+	fi
+	stop_procs env "STRONGSWAN_CONF=$d/strongswan.conf" charon || exit 1
+	echo "charon stopped; ipsec0: $(ip link show ipsec0 >/dev/null 2>&1 && echo present || echo gone);" \
+		"xfrm states: $(ip xfrm state 2>/dev/null | grep -c '^src'), policies: $(ip xfrm policy 2>/dev/null | grep -c '^src')"
+	;;
+vxlan)
+	# vxlan <tag> <sid> <sfx> <vni> <remote> <addr/len> <ping-ip>
+	tag=$2 n=$(lname "$3" "$4") vni=$5 rem=$6 a=$7 pip=$8
+	step "VXLAN $vni to $rem:4789 (as $(id -un))"
+	mklink "$tag" "$n" type vxlan id "$vni" remote "$rem" local 172.18.0.2 dstport 4789 dev "$IF" || exit 0
+	ip addr add "$a" dev "$n" && ip link set "$n" up
+	ping -c3 -W2 "$pip" 2>&1 | tail -2
+	ip neigh show dev "$n" | grep -v FAILED
+	ip -s link show "$n" | awk 'f {print p, $1, "bytes", $2, "packets"; f=0} /RX:|TX:/ {p=$1; f=1}'
+	ip link del "$n"
+	;;
+links-rm)
+	# links-rm <tag> <sid>: delete links named l7<sid>... whose alias is lab7-<tag>
+	tag=$2 bad=0 n=0
+	for l in $(ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E "^l7$3"); do
+		if [ "$(cat "/sys/class/net/$l/ifalias" 2>/dev/null)" = "lab7-$tag" ]; then
+			ip link del "$l" && echo "deleted $l" && n=$((n + 1)) || bad=1
+		else
+			echo "$l has another alias: left alone"
+		fi
+	done
+	[ "$n" = 0 ] && [ "$bad" = 0 ] && echo "no link of this run left"
+	exit "$bad"
+	;;
+rm-owned)
+	# rm-owned <tag> <path>...: a directory goes if its .owner is <tag> (or
+	# it is empty and its name carries <tag>); a staging <path>.new of this
+	# run too. Anything else, symlinks included, is left alone. Exit 1 if a
+	# removal fails or a step for the path still runs.
+	tag=$2
+	shift 2
+	for f in "$@"; do
+		if helper_busy "$tag" "$f"; then
+			echo "a step for $f is still running: kept for a later teardown"
+			exit 1
+		fi
+		for g in "$f.new" "$f"; do
+			if [ ! -e "$g" ] && [ ! -L "$g" ]; then
+				[ "$g" = "$f" ] && echo "absent: $f"
+			elif tagged "$tag" "$g"; then
+				rm_tagged "$g" && echo "removed $g" || exit 1
+			elif empty_tagname "$tag" "$g"; then
+				rmdir "$g" && echo "removed $g (empty)" || exit 1
+			else
+				echo "not this run's ($tag): left alone: $g"
+			fi
+		done
+	done
+	;;
+*)
+	sed -n '2,32p' "$0"
+	exit 2
+	;;
+esac
