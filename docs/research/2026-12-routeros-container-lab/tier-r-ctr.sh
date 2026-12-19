@@ -111,8 +111,9 @@ settled() {
 # sweep_new <tag> <path>: remove <path>.new, the staging directory of a
 # newdir (or of the helper upload) that died before its rename, only if it
 # is positively this run's (tagged) and holds nothing but .owner and the
-# helper copy, and no link. A .new that died before its tag stays (named in
-# the output); so does anything else. Exit 1 if it can't be inspected.
+# helper copy, and no link; or if it is empty and its name carries the tag
+# (an interrupted rm_tagged). Anything else stays, named in the output.
+# Exit 1 if it can't be inspected.
 sweep_new() {
 	n=$2.new
 	[ -e "$n" ] || [ -L "$n" ] || return 0
