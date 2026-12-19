@@ -625,10 +625,15 @@ Clean-up follows tier U, with a stricter journal:
 - Container directories are built under a `.new` name and get their
   `.owner` tag. Only then are they moved into place, with a move that
   refuses an existing destination. So a directory is published with its
-  tag. Removal deletes the contents first and `.owner` last,
-  so an interrupted removal stays recognisable. Teardown sweeps a `.new` left halfway only if its `.owner` is a
+  tag. Removal deletes the contents first and `.owner` last, so an
+  interrupted removal stays recognisable. An empty directory whose name
+  carries the tag, which is what such a removal leaves last, is removed
+  too, and `ospf-stop` still checks routes for it.
+- Teardown sweeps a `.new` left halfway in two cases: its `.owner` is a
   regular file with this run's tag and it holds nothing else but the
-  helper. A `.new` that died before its tag stays, and teardown names it.
+  helper, or it is empty and its name carries the tag. Any other `.new`,
+  such as one that died after writing an untagged file, stays, and
+  teardown names it.
 - The helper's hash is checked before it runs.
 - The host marks each container call as in flight until a successful
   reply lands. A call without one is recorded as lost, and a later
@@ -783,8 +788,10 @@ the app bridge `internal`. "Peer" is `peer7`, `172.31.77.2` beyond it.
      (data string too short)`. That the empty tag causes the failure is a
      guess, not tested.
 6. **BIRD as root can install routes in the container.** The OSPF routes
-   went into the container's kernel table (`proto bird`, metric 32), and
-   BIRD removed them when it stopped (`kernel routes left: 0`). This is
+   went into the container's kernel table: three `proto bird` routes,
+   metric 32. After the stop none was left (`kernel routes left: 0`). The
+   transcript doesn't show whether BIRD removed them or the probe's
+   fallback flush did. This is
    `CAP_NET_ADMIN` on the container's own namespace, as in phase 1.
 7. **Corrections to earlier notes** (*exploratory*).
    - The image's centrs CLI (`0.2.0-next.33`) doesn't list RoMON anywhere

@@ -365,7 +365,9 @@ ospf-stop)
 	# started it) and confirm it is gone; exit 1 while it isn't, or while its
 	# start is still in flight
 	settled "$2" "$3" || exit 1
-	if [ -e "$3" ] && ! owned "$2" "$3"; then
+	# absent, owned, or the empty tag-named directory an interrupted
+	# rm-owned leaves: all still get the BIRD and route checks below
+	if [ -e "$3" ] && ! owned "$2" "$3" && ! empty_tagname "$2" "$3"; then
 		echo "$3 is not this run's ($2): left alone"
 		exit 0
 	fi
