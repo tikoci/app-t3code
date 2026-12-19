@@ -1,0 +1,93 @@
+# RouterOS 7.25.3 x86 CHRs (up016, peer7), 2026-12-18: #7 phase 3, tier R,
+# exploratory observations that tier-r.sh does not reproduce. All are
+# interactive steps in the session before the scripted run: small scripts
+# uploaded into the container's /tmp and run through
+#   centrs execute --quickchr up016 '/container/shell app-t3code [user=root] cmd="sh -l /tmp/<script>"'
+# then removed. Their RouterOS items carried comment=lab7x and were removed
+# afterwards (block 6). Output verbatim except where a block says otherwise.
+# The scripted evidence is 7.25.3-x86-chr-tier-r.txt.
+
+## 1. A file capability set by root survives a container restart
+# As root: /opt/lab7cap/ping, tcpdump and arping (copies, setcap as in the
+# probe's caps-grant). Then, on the host:
+up016> /container/stop [find where name=app-t3code]
+true
+# 40 s later the enabled app had restarted its container (phase 2: an enabled
+# app restarts its container after /container/stop), and as node:
+$ getcap /opt/lab7cap/*
+/opt/lab7cap/arping cap_net_raw=ep
+/opt/lab7cap/ping cap_net_raw=ep
+/opt/lab7cap/tcpdump cap_net_admin,cap_net_raw=ep
+$ /opt/lab7cap/ping -c1 -W2 172.18.0.1 | tail -1
+rtt min/avg/max/mdev = 0.040/0.040/0.040/0.000 ms
+# Not tried: /app/update to a new image (whether the root filesystem's
+# upper layer, /flash/rw/disk/pcie1/apps/t3code/t3code_root, is kept).
+
+## 2. The setcap on /data is stored, and ignored at exec (nosuid)
+# As root: a copy of /usr/bin/ping in a new /data/lab7cap.XXXX, setcap cap_net_raw+ep.
++ getcap /data/lab7cap.IQpQ/ping
+/data/lab7cap.IQpQ/ping cap_net_raw=ep
+# As node:
+-- /data copy (nosuid)
+/data/lab7cap.IQpQ/ping: => missing cap_net_raw+p capability or setuid?
+
+## 3. Which payload tools could take a file capability
+# As root, for each ELF in the payloads' usr/bin and usr/sbin: the count of
+# `ldd` "not found" lines, i.e. libraries that come only from the payload
+# through the wrapper's LD_LIBRARY_PATH, which a capability's secure exec
+# ignores. (Each group had two payload ids on this home, current and
+# previous; both gave the same counts. Deduplicated here.)
+capture dumpcap missing=3
+capture tcpdump missing=0
+capture tshark missing=5
+routing arp-scan missing=0
+routing arping missing=1
+routing bird missing=1
+routing ndisc6 missing=0
+routing nmap missing=2
+routing nping missing=0
+routing rdisc6 missing=0
+
+## 4. The image's centrs CLI help lists no RoMON
+# routeros-protocol-map.md (2026-11-05) lists romon among centrs 0.1.10's
+# protocols. The image's centrs, as node:
+$ centrs --help | head -1
+centrs 0.2.0-next.33: RouterOS interaction hub for validated device access and offline analysis, from TypeScript, the CLI, or MCP.
+$ centrs --help | grep -i -c romon
+0
+$ centrs execute --help | grep -- --via
+  --via <native-api|rest-api|ssh|mac-telnet> Pin the protocol selector; no silent downgrade when set. A bare MAC target defaults to mac-telnet.
+
+## 5. rdisc6 got no Router Advertisement (as root)
+# Command: rdisc6 -1 -r1 -w1000 veth-app-t3code (one solicitation, wait 1000 ms)
+-- rdisc6
+Timed out.
+No response.
+# The host's IPv6 ND entry covers the app bridge:
+up016> print /ipv6/nd
+{"interface":"all","ra-interval":"3m20s-10m","advertise":"true","disabled":"false"}
+# The bridge has only a link-local address (fe80::62b4:42ff:fe2f:566d on
+# internal). Why the solicitation got no answer was not looked into.
+
+## 6. The same results the probe repeats, first seen interactively
+# - as node: mtr (via mtr-packet's file capability) reached the peer; ping,
+#   traceroute -I, arping, tcpdump -i, ndisc6, rdisc6 were refused
+# - as root: all of those worked except rdisc6, which got no answer (block 5)
+# - LLDP from root and MNDP from node made the host list the container
+#   ("discovered-by":"lldp,mndp")
+# - OSPF: BIRD as node declared the interface a stub ("Socket error: socket:
+#   Operation not permitted"); as root it reached Full with the host, and
+#   the peer's 10.77.77.0/24 (E1) and 172.31.77.0/24 arrived through it
+# - nmap broadcast-dhcp-discover as root: an offer from the host's server
+# - nmap broadcast-pppoe-discover as root: pppoe.lua:489 error; a stdlib
+#   python3 PADI got a PADO (ac-name up016)
+# Clean-up of the interactive items:
+up016> /interface/pppoe-server/server/remove [find where service-name=lab7svc]
+up016> /ip/dhcp-server/network/remove [find where comment=lab7x]
+up016> /ip/dhcp-server/remove [find where comment=lab7x]
+up016> /ip/pool/remove [find where comment=lab7x]
+# /routing/ospf interface-template, area, instance (comment=lab7x) on both,
+# then by area name; each menu printed empty afterwards on both routers.
+peer7> /ip/route/remove [find where comment=lab7x]
+# In the container (root): rm -rf /opt/lab7cap /data/lab7cap.* and the
+# uploaded helpers; ls showed none left.
