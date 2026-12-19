@@ -286,8 +286,13 @@ private_state() {
 	[ ! -e "$STATE" ] || { [ -f "$STATE" ] && [ ! -L "$STATE" ] && [ -O "$STATE" ]; } ||
 		die "$STATE is not a plain file of mine"
 	case $H$P in *[,/]* | "") die "H and P must be set, without ',' or '/'" ;; esac
-	[ ! -e "$SD/$H-$P.state" ] ||
-		die "$SD/$H-$P.state is an older journal, which records no container: check it by hand, add '$H target <container> <drop path>' at its top and rename it to $STATE"
+	# files of an older tier-r.sh ("$H-$P.*", any peer): finished only by the
+	# version that wrote them (356a47d or earlier), never migrated by this one
+	for s in "$SD/$H"-*.state "$SD/$H"-*.cur "$SD/$H"-*.lost; do
+		[ -e "$s" ] || continue
+		case ${s##*/} in *,*) continue ;; esac
+		die "$s is from an older tier-r.sh: run its teardown with the tier-r.sh of 356a47d or earlier; this one leaves it alone"
+	done
 	exec 9>"$SD/$H.lock" || die "could not open the lock"
 	flock -n 9 || die "another run or teardown on $H is going on"
 }

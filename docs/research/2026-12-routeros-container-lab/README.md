@@ -620,7 +620,9 @@ journal for the same host is left. The journal records the container and
 its drop path, and keeps that record while anything is left. Teardown
 refuses to replay against a different container or path, and refuses a
 journal that has entries but no such record. A journal emptied by an
-interrupt before the record is cleared.
+interrupt before the record is cleared. Journals and in-flight marks
+from an older `tier-r.sh` (named `<host>-<peer>`, any peer) stop both
+`run` and `teardown`; the version that wrote them finishes them.
 The peer's OSPF prefix, `10.77.77.0/24`, sits on a loopback bridge that is
 a passive interface in the area, so nothing else on the peer is
 redistributed.
