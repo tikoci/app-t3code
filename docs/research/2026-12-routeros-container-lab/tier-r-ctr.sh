@@ -58,8 +58,8 @@ newdir() {
 #           <path> as arguments: a step for <path> still in flight. Only
 #           keeps an entry pending, never signalled, so a loose match is safe.
 #   bird    byte for byte the argv this script starts BIRD with, either the
-#           wrapper (/bin/sh $T/bird -c <path>/b.conf -s <path>/ctl) or the
-#           payload ELF it execs (<elf> -c <path>/b.conf -s <path>/ctl).
+#           wrapper (/bin/sh <wrapper> -c <path>/b.conf -s <path>/ctl) or the
+#           payload ELF it execs (<elf> -c ...), both as recorded at launch.
 #           ospf-stop signals these, so nothing looser matches.
 procs() {
 	# $$ names the script even in a subshell, so start from awk's parent: the
@@ -73,10 +73,13 @@ procs() {
 	done
 	if [ "$3" = bird ]; then
 		# the ELF recorded at launch: $T/bird may point at a newer payload by now
-		e=
+		# the wrapper and ELF recorded at launch (launch_bird)
+		w= e=
+		[ -f "$2/wrapper" ] && [ ! -L "$2/wrapper" ] && w=$(cat "$2/wrapper")
 		[ -f "$2/elf" ] && [ ! -L "$2/elf" ] && e=$(cat "$2/elf")
+		[ -n "$w" ] || w=$(readlink -f "$T/bird")
 		[ -n "$e" ] || e=$(payload_elf bird)
-		w1=$(printf '/bin/sh\0%s\0-c\0%s\0-s\0%s\0' "$T/bird" "$2/b.conf" "$2/ctl" | od -An -tx1 -v | tr -d ' \n')
+		w1=$(printf '/bin/sh\0%s\0-c\0%s\0-s\0%s\0' "$w" "$2/b.conf" "$2/ctl" | od -An -tx1 -v | tr -d ' \n')
 		w2=$(printf '%s\0-c\0%s\0-s\0%s\0' "$e" "$2/b.conf" "$2/ctl" | od -An -tx1 -v | tr -d ' \n')
 	fi
 	for pd in /proc/[0-9]*; do
@@ -132,9 +135,21 @@ owned() { tagged "$1" "$2"; }
 # payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
 payload_elf() {
 	w=$(readlink -f "$T/$1") || return 1
-	p=${w%/bin/*}
-	e=$(sed -n 's|^exec "\$p\(/root/[^"]*\)".*|\1|p' "$w")
+	wrapper_elf "$w"
+}
+# wrapper_elf <wrapper>: the ELF that one resolved payload wrapper execs
+wrapper_elf() {
+	p=${1%/bin/*}
+	e=$(sed -n 's|^exec "\$p\(/root/[^"]*\)".*|\1|p' "$1")
 	[ -n "$e" ] && [ -f "$p$e" ] && echo "$p$e"
+}
+# launch_bird <dir>: resolve the bird wrapper once (the background installer
+# may activate a new payload at any time), record it and its ELF in <dir>,
+# and launch that same wrapper: what ospf-stop matches is what ran
+launch_bird() {
+	w=$(readlink -f "$T/bird") && e=$(wrapper_elf "$w") || exit 1
+	printf '%s\n' "$w" >"$1/wrapper" && printf '%s\n' "$e" >"$1/elf" || exit 1
+	"$w" -c "$1/b.conf" -s "$1/ctl"
 }
 # python3 helpers (stdlib only): one LLDP frame or MNDP datagram, or a PPPoE PADI
 announce_py='
@@ -283,8 +298,7 @@ protocol device {}
 protocol ospf v2 o7 { ipv4 { import all; export none; }; area 0 { interface "$IF" { type broadcast; }; }; }
 EOF
 	step "BIRD with OSPF on $IF (as $(id -un))"
-	payload_elf bird >"$3/elf" || exit 1 # what ospf-stop matches later
-	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
+	launch_bird "$3"
 	echo "bird exit $?"
 	sleep 2
 	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep o7
@@ -307,8 +321,7 @@ protocol ospf v2 o7 {
 }
 EOF
 	step "BIRD with OSPF on $IF and kernel export (as $(id -un))"
-	payload_elf bird >"$3/elf" || exit 1 # what ospf-stop matches later
-	"$T/bird" -c "$3/b.conf" -s "$3/ctl"
+	launch_bird "$3"
 	echo "bird exit $?"
 	sleep 2
 	"$T/birdc" -s "$3/ctl" show protocols 2>&1 | grep -E 'o7|k7'
@@ -416,7 +429,14 @@ rm-owned)
 			echo "BIRD still running from $f: not removing it"
 			exit 1
 		elif owned "$tag" "$f"; then
-			rm -rf "$f" && echo "removed $f" || exit 1
+			# contents first, .owner last: an interrupted removal stays
+			# recognisable (and journalled) until only the empty directory is left
+			find "$f" -mindepth 1 ! -path "$f/.owner" -delete &&
+				rm -f "$f/.owner" && rmdir "$f" && echo "removed $f" || exit 1
+		elif [ -d "$f" ] && [ ! -L "$f" ] && case ${f##*/} in *"$tag"*) true ;; *) false ;; esac &&
+			[ -z "$(ls -A "$f")" ]; then
+			# empty, named with the tag: what an interrupted removal leaves last
+			rmdir "$f" && echo "removed $f (empty)" || exit 1
 		elif [ -f "$f" ] && [ ! -L "$f" ] && case ${f##*/} in *"$tag"*) true ;; *) false ;; esac; then
 			rm -f "$f" && echo "removed $f" || exit 1
 		else

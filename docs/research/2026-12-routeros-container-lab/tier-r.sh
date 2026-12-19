@@ -93,7 +93,7 @@ ctr() {
 	inflight
 	centrs execute --quickchr "$H" --yes --timeout 65s \
 		"/container/shell $CTR$u cmd=\"$run /tmp/tier-r-$tag/tier-r-ctr.sh b64 $*\"" --json </dev/null >"$out.b64" 2>&1
-	landed "$out.b64"
+	landed "$out.b64" || die "could not record the reply's fate in $SD"
 	if [ "$(jq -r .ok "$out.b64" 2>/dev/null)" != true ]; then
 		jq -r '"ERROR: " + (.error.summary // "no JSON reply")' "$out.b64" 2>/dev/null || cat "$out.b64"
 		return 255
@@ -121,6 +121,8 @@ ctr() {
 # doesn't clear an earlier loss.
 inflight() { date +%s >"$SD/$H-$P.cur" || die "could not write the in-flight mark"; }
 landed() {
+	# a failure here stops dispatching (callers die): the next call would
+	# overwrite .cur, the only record of this one
 	if [ "$(jq -r .ok "$1" 2>/dev/null)" = true ]; then
 		rm -f "$SD/$H-$P.cur"
 	else
@@ -158,7 +160,7 @@ upload_ctr() {
 	centrs execute --quickchr "$H" --yes --timeout 65s \
 		"/container/shell $CTR user=root cmd=\"umask 022; /usr/bin/test -f $up && /usr/bin/mkdir -m 755 $hd.new && echo $tag > $hd.new/.owner && /usr/bin/cp -P $up $hd.new/tier-r-ctr.sh && /usr/bin/test ! -L $hd.new/tier-r-ctr.sh && /usr/bin/mv -T --update=none-fail $hd.new $hd && /usr/bin/sha256sum $hd/tier-r-ctr.sh; /usr/bin/rm -f $up\"" \
 		--json </dev/null >"$out" 2>&1
-	landed "$out"
+	landed "$out" || die "could not record the reply's fate in $SD"
 	ok || {
 		show
 		return 1

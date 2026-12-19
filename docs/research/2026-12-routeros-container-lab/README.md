@@ -624,8 +624,9 @@ Clean-up follows tier U, with a stricter journal:
   exactly the items with that value, then checks that none is left.
 - Container directories are built under a `.new` name and get their
   `.owner` tag. Only then are they moved into place, with a move that
-  refuses an existing destination. So a directory never exists without
-  its tag. Teardown sweeps a `.new` left halfway only if its `.owner` is a
+  refuses an existing destination. So a published directory never exists
+  without its tag. Removal deletes the contents first and `.owner` last,
+  so an interrupted removal stays recognisable. Teardown sweeps a `.new` left halfway only if its `.owner` is a
   regular file with this run's tag and it holds nothing else but the
   helper. A `.new` that died before its tag stays, and teardown names it.
 - The helper's hash is checked before it runs.
@@ -635,12 +636,19 @@ Clean-up follows tier U, with a stricter journal:
   the latest lost call, longer than any step takes. A path stays pending,
   and keeps its journal entry, while a helper step for it still runs.
 - BIRD is stopped and checked by its exact argv in `/proc`, compared byte
-  for byte. That is the wrapper's, or that of the payload binary recorded
-  when BIRD was launched (`$T/bird` may point at a newer payload later),
-  with `-c <dir>/b.conf -s <dir>/ctl`. BIRD's pid file isn't used: it is
-  empty while BIRD starts. A stop
+  for byte with `-c <dir>/b.conf -s <dir>/ctl`. The match covers either
+  the wrapper or the payload binary, both as recorded when BIRD was
+  launched. The wrapper is resolved once and launched by that path,
+  because the background installer can activate a newer payload at any
+  time. BIRD's pid file isn't used: it is empty while BIRD starts. A stop
   counts only once no such process is left, and a directory whose BIRD
   still runs is never removed.
+
+Known limits: the clean-up assumes the probe is the only thing acting in
+the container while it runs, which is the trusted lab setup above. Another
+process running as `node` or root could still defeat it. It could change a
+directory's `.owner` or a payload file mid-run, or start a process with
+BIRD's exact argv.
 
 Two things teardown can't undo: the host's `/ip/neighbor` rows for the
 container's announcements, which age out by themselves, and the DHCP
