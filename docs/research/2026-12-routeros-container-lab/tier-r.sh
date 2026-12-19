@@ -18,7 +18,10 @@
 # there runs as root (README, tier R finding 3). The DHCP and PPPoE servers it
 # adds answer on the host's whole app bridge ($BR) while they exist; the run
 # stops first if that bridge already has a DHCP server, a DHCP network for
-# 172.18.0.0/24 or a PPPoE server, or if either router has an OSPF instance.
+# 172.18.0.0/24 or a PPPoE server, if either router has an OSPF instance, or
+# if the container already runs a BIRD or has proto bird routes (root's
+# ospf-stop flushes those). One run or teardown at a time per host ($H.lock),
+# and no fresh run while another peer's journal for the host is left.
 #
 # Clean-up follows tier-u.sh: `run` records every RouterOS item before it
 # adds it, by a name, comment or service name that carries the run's tag
@@ -30,7 +33,8 @@
 # matches; a container call whose reply was lost is waited out (75 s) before
 # teardown starts, and a path a step still works on stays pending. BIRD is
 # stopped and checked by its exact argv. Teardown keeps the entries it
-# could not undo in $STATE (and fails); `teardown` replays them. What it
+# could not undo in $STATE (and fails); `teardown` replays them, and refuses
+# if CTR or DROP differ from what the journal recorded. What it
 # can't undo: the host's /ip/neighbor rows for the container's announcements,
 # which age out by themselves (LLDP TTL 120 s), and the DHCP server's offer,
 # which makes no lease.
@@ -194,6 +198,8 @@ undo() {
 	cmd)
 		ros "$1" "$3"
 		ok ;;
+	target) # rest: <container> <drop path>: checked before the replay; kept while anything else is
+		[ ! -s "$left" ] ;;
 	*)
 		echo "unknown journal entry: $*"
 		return 1 ;;
@@ -217,6 +223,11 @@ teardown() {
 		echo "no state file $STATE: nothing to undo"
 		return 0
 	}
+	t=$(awk '$2=="target" {print $3 " " $4; exit}' "$STATE") || t="?"
+	if [ -n "$t" ] && [ "$t" != "$CTR $DROP" ]; then
+		echo "teardown REFUSED: $STATE is for container and drop path $t, not $CTR $DROP; rerun with CTR and DROP set to match"
+		return 1
+	fi
 	say "teardown (undo $STATE, last first)"
 	quiesce
 	rev=$STATE.rev left=$STATE.left
@@ -262,8 +273,8 @@ private_state() {
 		die "$SD must be a directory of mine with mode 0700"
 	[ ! -e "$STATE" ] || { [ -f "$STATE" ] && [ ! -L "$STATE" ] && [ -O "$STATE" ]; } ||
 		die "$STATE is not a plain file of mine"
-	exec 9>"$SD/$H-$P.lock" || die "could not open the lock"
-	flock -n 9 || die "another run or teardown for $H and $P is going on"
+	exec 9>"$SD/$H.lock" || die "could not open the lock"
+	flock -n 9 || die "another run or teardown on $H is going on"
 }
 # count <router> <menu> <jq filter>: how many items match; fails unless the
 # reply is a list (an empty menu is []), so a failed read never counts as 0
@@ -287,14 +298,18 @@ teardown)
 	;;
 run) ;;
 *)
-	sed -n '2,36p' "$0"
+	sed -n '2,40p' "$0"
 	exit 2
 	;;
 esac
 
 private_state
+for s in "$SD/$H"-*.state; do
+	[ ! -e "$s" ] || [ "$s" = "$STATE" ] || die "$s exists: another run on $H did not clean up; run its teardown first"
+done
 (set -C && : >"$STATE") 2>/dev/null || die "$STATE exists: a previous run did not clean up; run 'sh tier-r.sh teardown' first"
 trap teardown EXIT
+jr "$H target $CTR $DROP"
 trap 'exit 130' INT TERM
 
 say "tier R on $H (host) and $P (peer), $(date -u +%Y-%m-%dT%H:%MZ)"
@@ -312,6 +327,7 @@ none "$H" /ip/dhcp-server/network '(.address=="172.18.0.0/24")'
 none "$H" /interface/pppoe-server/server "(.interface==\"$BR\")"
 
 upload_ctr "$STATE" || die "tier-r-ctr.sh: upload or check failed"
+ctr root clean || die "the container's BIRD routes must be this run's alone"
 ctr info
 ctr root info
 

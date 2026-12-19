@@ -14,8 +14,11 @@
 # (ospf-start), which ospf-stop ends through its own socket and confirms
 # gone by matching its exact arguments in /proc. ospf-stop and rm-owned
 # report a path pending (exit 1, so teardown keeps its entry) while a step
-# for it still runs, or while its BIRD runs.
+# for it still runs, or while its BIRD runs. Root's ospf-stop flushes every
+# proto bird route left; tier-r.sh starts only after `clean` finds no BIRD
+# and no such route, so on this single-actor lab those are this run's.
 #
+#   tier-r-ctr.sh clean  (as root: exit 1 if a BIRD runs or a proto bird route exists)
 #   tier-r-ctr.sh info
 #   tier-r-ctr.sh icmp <peer-ip> <host-ip>
 #   tier-r-ctr.sh l2 <host-ip> <host-link-local>
@@ -441,6 +444,24 @@ caps-use)
 	step "arping, rootfs copy, with LD_LIBRARY_PATH set to its payload's libraries"
 	LD_LIBRARY_PATH=$lib "$rd/arping" -c1 -w2 -i "$IF" "$host" 2>&1 | tail -1
 	;;
+clean)
+	r=$(ip route show proto bird) || {
+		echo "kernel routes: could not read"
+		exit 1
+	}
+	if [ -n "$r" ]; then
+		echo "the container already has proto bird routes:"
+		echo "$r"
+		exit 1
+	fi
+	for c in /proc/[0-9]*/comm; do
+		[ "$(cat "$c" 2>/dev/null)" = bird ] || continue
+		p=${c%/comm}
+		echo "a BIRD is already running (pid ${p#/proc/})"
+		exit 1
+	done
+	echo "no BIRD running and no proto bird routes"
+	;;
 rm-owned)
 	# rm-owned <tag> <path>...: a directory goes if its .owner is <tag>; a
 	# plain file (the raw upload) if its name contains <tag>. Anything else,
@@ -469,7 +490,7 @@ rm-owned)
 	done
 	;;
 *)
-	sed -n '2,34p' "$0"
+	sed -n '2,37p' "$0"
 	exit 2
 	;;
 esac

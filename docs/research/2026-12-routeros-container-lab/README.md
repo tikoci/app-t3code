@@ -612,7 +612,12 @@ servers it adds answer on the host's whole app bridge.
 
 The probe stops before it changes anything if either router already has an
 OSPF instance, or if the app bridge already has a DHCP server, a DHCP
-network for `172.18.0.0/24` or a PPPoE server. A failed read stops it too.
+network for `172.18.0.0/24` or a PPPoE server. It also stops, right after
+the helper upload, if the container already runs a BIRD or has a
+`proto bird` route. A failed read stops it too. Only one run or teardown
+goes on per host at a time, and a fresh run refuses while another peer's
+journal for the same host is left. The journal records the container and
+its drop path, and teardown refuses to replay against different ones.
 The peer's OSPF prefix, `10.77.77.0/24`, sits on a loopback bridge that is
 a passive interface in the area, so nothing else on the peer is
 redistributed.
@@ -641,7 +646,9 @@ Clean-up follows tier U, with a stricter journal:
   the latest lost call, longer than any step takes. A path stays pending,
   and keeps its journal entry, while a helper step for it still runs.
 - `ospf-stop` succeeds only once BIRD's kernel routes are gone too, even
-  when BIRD has already exited. Root flushes any it left.
+  when BIRD has already exited. Root flushes any that are left, selected by
+  `proto bird` alone. They are this run's only because the run started with
+  none and no other BIRD, and nothing else acts in the container.
 - BIRD is stopped and checked by its exact argv in `/proc`, compared byte
   for byte with `-c <dir>/b.conf -s <dir>/ctl`. The match covers either
   the wrapper or the payload binary, both as recorded when BIRD was
@@ -654,8 +661,9 @@ Clean-up follows tier U, with a stricter journal:
 Known limits: the clean-up assumes the probe is the only thing acting in
 the container while it runs, which is the trusted lab setup above. Another
 process running as `node` or root could still defeat it. It could change a
-directory's `.owner` or a payload file mid-run, or start a process with
-BIRD's exact argv.
+directory's `.owner` or a payload file mid-run, start a process with
+BIRD's exact argv, or add `proto bird` routes of its own, which root's
+flush would then remove.
 
 Two things teardown can't undo: the host's `/ip/neighbor` rows for the
 container's announcements, which age out by themselves, and the DHCP
