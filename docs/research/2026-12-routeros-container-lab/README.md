@@ -624,8 +624,8 @@ Clean-up follows tier U, with a stricter journal:
   exactly the items with that value, then checks that none is left.
 - Container directories are built under a `.new` name and get their
   `.owner` tag. Only then are they moved into place, with a move that
-  refuses an existing destination. So a published directory never exists
-  without its tag. Removal deletes the contents first and `.owner` last,
+  refuses an existing destination. So a directory is published with its
+  tag. Removal deletes the contents first and `.owner` last,
   so an interrupted removal stays recognisable. Teardown sweeps a `.new` left halfway only if its `.owner` is a
   regular file with this run's tag and it holds nothing else but the
   helper. A `.new` that died before its tag stays, and teardown names it.
@@ -635,6 +635,8 @@ Clean-up follows tier U, with a stricter journal:
   success doesn't clear that. Teardown then first waits until 75 s after
   the latest lost call, longer than any step takes. A path stays pending,
   and keeps its journal entry, while a helper step for it still runs.
+- `ospf-stop` succeeds only once BIRD's kernel routes are gone too, even
+  when BIRD has already exited. Root flushes any it left.
 - BIRD is stopped and checked by its exact argv in `/proc`, compared byte
   for byte with `-c <dir>/b.conf -s <dir>/ctl`. The match covers either
   the wrapper or the payload binary, both as recorded when BIRD was

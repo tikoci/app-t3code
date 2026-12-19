@@ -122,11 +122,38 @@ sweep_new() {
 			return 1
 		}
 		if [ -z "$extra" ]; then
-			rm -rf "$n" && echo "removed $n (unpublished)"
+			rm_tagged "$n" && echo "removed $n (unpublished)"
 			return
 		fi
+	elif empty_tagname "$1" "$n"; then
+		rmdir "$n" && echo "removed $n (unpublished, empty)"
+		return
 	fi
 	echo "$n is not this run's unpublished directory: left alone"
+}
+# rm_tagged <dir>: contents first, .owner last, then the directory, so an
+# interrupted removal stays recognisable until only an empty directory is left
+rm_tagged() {
+	find "$1" -mindepth 1 ! -path "$1/.owner" -delete && rm -f "$1/.owner" && rmdir "$1"
+}
+# empty_tagname <tag> <dir>: an empty directory (not a link) whose name
+# carries the tag: what an interrupted rm_tagged leaves last
+empty_tagname() {
+	[ -d "$2" ] && [ ! -L "$2" ] && case ${2##*/} in *"$1"*) true ;; *) false ;; esac && [ -z "$(ls -A "$2")" ]
+}
+# routes_gone: BIRD's kernel routes (proto bird) are gone from the
+# container's table; root flushes any left (BIRD killed before it could)
+routes_gone() {
+	r=$(ip route show proto bird) || {
+		echo "kernel routes: could not read"
+		return 1
+	}
+	if [ -n "$r" ] && [ "$(id -u)" = 0 ]; then
+		ip route flush proto bird && r=$(ip route show proto bird) || return 1
+	fi
+	n=$(printf '%s' "$r" | grep -c .)
+	echo "kernel routes left: $n"
+	[ "$n" = 0 ]
 }
 # tagged <tag> <dir>: <dir> is a directory (not a link) whose .owner is a
 # regular file (not a link or FIFO) holding <tag>
@@ -344,7 +371,8 @@ ospf-stop)
 	fi
 	[ -n "$(procs "$2" "$3" bird)" ] || {
 		echo "no BIRD running from $3"
-		exit 0
+		routes_gone
+		exit
 	}
 	"$T/birdc" -s "$3/ctl" down >/dev/null 2>&1
 	i=0
@@ -363,11 +391,8 @@ ospf-stop)
 		echo "STILL RUNNING: bird ($(echo $bp))"
 		exit 1
 	fi
-	if r=$(ip route show proto bird); then
-		echo "bird stopped; kernel routes left: $(printf '%s' "$r" | grep -c .)"
-	else
-		echo "bird stopped; kernel routes: could not read"
-	fi
+	printf 'bird stopped; '
+	routes_gone
 	;;
 caps-grant)
 	# as root: copies of image and payload tools with file capabilities, on
@@ -429,12 +454,8 @@ rm-owned)
 			echo "BIRD still running from $f: not removing it"
 			exit 1
 		elif owned "$tag" "$f"; then
-			# contents first, .owner last: an interrupted removal stays
-			# recognisable (and journalled) until only the empty directory is left
-			find "$f" -mindepth 1 ! -path "$f/.owner" -delete &&
-				rm -f "$f/.owner" && rmdir "$f" && echo "removed $f" || exit 1
-		elif [ -d "$f" ] && [ ! -L "$f" ] && case ${f##*/} in *"$tag"*) true ;; *) false ;; esac &&
-			[ -z "$(ls -A "$f")" ]; then
+			rm_tagged "$f" && echo "removed $f" || exit 1
+		elif empty_tagname "$tag" "$f"; then
 			# empty, named with the tag: what an interrupted removal leaves last
 			rmdir "$f" && echo "removed $f (empty)" || exit 1
 		elif [ -f "$f" ] && [ ! -L "$f" ] && case ${f##*/} in *"$tag"*) true ;; *) false ;; esac; then
