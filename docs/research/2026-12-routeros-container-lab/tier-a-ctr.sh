@@ -9,16 +9,33 @@
 # /data, which node owns: root running them trusts node, which in this lab
 # is the probe itself (README, tier R finding 3). Every directory a step
 # writes is published with the run's tag in .owner (newdir) and removed
-# only if the tag matches (rm-owned). Every link a step makes is named
-# l7<sid>... and carries the alias lab7-<tag>; links-rm deletes exactly
-# those. Every process a step starts in the background runs under
-# `timeout` (at most 50 s), so nothing it starts outlives a lost reply by
-# more than tier-a.sh's 75 s wait; the one that spans steps (the OpenVPN
-# server) is also stopped by ovsrv-stop, matched by its exact config path.
+# only if the tag matches (rm-owned).
 #
-#   tier-a-ctr.sh clean <sid>  (as root: exit 1 if links l7<sid>*, ipsec0, or a charon or openvpn exist)
+# Kernel objects this script makes itself, and net-rm removes (tier-a.sh
+# journals it before `clean`, so teardown always runs it):
+#   links      named l7<sid>..., given the alias lab7-<tag> right after the
+#              add; a link named l7<sid>... with no alias is the run's too,
+#              because `clean` found none at the start (an add interrupted
+#              before its alias)
+#   nft        table inet lab7<sid>, made with `create` and the comment
+#              lab7-<tag>; removed only with that comment
+#   xfrm       one policy with a selector and mark derived from <sid>
+#   qdisc      a root qdisc on the container's interface with the handle
+#              derived from <sid> (`add`, never `replace`: an existing one
+#              makes it fail)
+# Devices a daemon makes (tun0, ipsec0) go with the daemon.
+#
+# Every process a step starts in the background runs under
+# `/usr/bin/timeout -k 5 <s>` (s at most 50), so nothing it starts
+# outlives a lost reply by more than tier-a.sh's 75 s wait. Launching
+# records the exact argv of the supervisor, the wrapper and the ELF in
+# <dir>/argv; stop_procs signals only processes whose whole argv matches
+# one of those lines (and, for charon, whose environment names <dir>'s
+# strongswan.conf). rm-owned stops them before it removes <dir>.
+#
+#   tier-a-ctr.sh clean <sid>  (as root: exit 1 if links l7<sid>*, ipsec0, a charon or openvpn, or the run's nft table, xfrm policy or qdisc exist)
 #   tier-a-ctr.sh info
-#   tier-a-ctr.sh links <tag> <sid> <dir>  (link types, xfrm, /dev/ppp mknod in a new <dir>, nft, tc)
+#   tier-a-ctr.sh links <tag> <sid> <dir>  (link types, l2tp read, xfrm, /dev/ppp mknod in a new <dir>, nft, tc)
 #   tier-a-ctr.sh secrets <tag> <dir>      (as node: a new 0700 <dir> for the host's uploads)
 #   tier-a-ctr.sh ovpn-client <tag> <secdir> <dir> <server> <ping-ip> [<tun>]
 #   tier-a-ctr.sh tun-make <tag> <sid> <addr/len>  (as root: persistent tun l7<sid>t owned by node)
@@ -26,7 +43,7 @@
 #   tier-a-ctr.sh ovsrv-stop <tag> <dir>
 #   tier-a-ctr.sh ipsec <tag> <secdir> <dir> <peer-ip> <local-ip> <remote-ts> <ping-ip>
 #   tier-a-ctr.sh vxlan <tag> <sid> <sfx> <vni> <remote> <addr/len> <ping-ip>
-#   tier-a-ctr.sh links-rm <tag> <sid>  (as root: delete links l7<sid>* whose alias is lab7-<tag>)
+#   tier-a-ctr.sh net-rm <tag> <sid>  (as root: the run's links, nft table, xfrm policy and qdisc; then checks)
 #   tier-a-ctr.sh rm-owned <tag> <path>...
 #   tier-a-ctr.sh b64 <any of the above>  (output base64-encoded, then a last line rc=<exit status>)
 T=${T:-/data/.local/share/t3code-tools/bin} # overridable for local fixtures; root runs with env -i
@@ -59,66 +76,123 @@ empty_tagname() {
 }
 # argv_has <pid> <word>: /proc/<pid>/cmdline has <word> as one whole argument
 argv_has() { { tr '\0' '\n' <"/proc/$1/cmdline"; } 2>/dev/null | grep -qxF -- "$2"; }
-# env_has <pid> <VAR=value>: the process environment has that exact entry (root only)
+# env_has <pid> <VAR=value>: the process environment has that exact entry
 env_has() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -qxF -- "$2"; }
-# procs <how> <match>: pids other than this shell and its ancestors whose
-# argv (how=argv) or environment (how=env) has <match>; <match> always
-# holds a path with the run's tag, so nothing outside the run matches
-procs() {
-	me=$(awk '$1 == "PPid:" {print $2}' /proc/self/status)
-	anc=" " ap=$me
+# hexargv <word>...: an argv as one hex string (what /proc/<pid>/cmdline holds)
+hexargv() { printf '%s\0' "$@" | od -An -tx1 -v | tr -d ' \n'; }
+# ancestors: " <pid> <pid> ... " of this shell, never signalled or matched
+ancestors() {
+	ap=$(awk '$1 == "PPid:" {print $2}' /proc/self/status)
+	a_=" "
 	while [ -n "$ap" ] && [ "$ap" -gt 1 ]; do
-		anc="$anc$ap "
+		a_="$a_$ap "
 		ap=$(awk '$1 == "PPid:" {print $2}' "/proc/$ap/status" 2>/dev/null)
 	done
+	echo "$a_"
+}
+# launch <dir> <secs> <exe> <args...>: start <exe> under timeout -k 5 in the
+# background, output to <dir>/log, after recording in <dir>/argv every argv
+# the run can show: the supervisor, and either the wrapper (run by /bin/sh)
+# and the ELF it execs, or the ELF alone. <exe> must be resolved already.
+launch() {
+	d_=$1 s_=$2 x_=$3
+	shift 3
+	{
+		hexargv /usr/bin/timeout -k 5 "$s_" "$x_" "$@"
+		echo
+		if [ "$(head -c 9 "$x_")" = '#!/bin/sh' ]; then
+			e_=$(wrapper_elf "$x_") || return 1
+			hexargv /bin/sh "$x_" "$@"
+			echo
+			hexargv "$e_" "$@"
+		else
+			hexargv "$x_" "$@"
+		fi
+		echo
+	} >"$d_/argv" || return 1
+	# LMATCH: an environment entry the process must also have (charon's argv
+	# is only its path, the same for any charon)
+	if [ -n "${LMATCH:-}" ]; then printf '%s\n' "$LMATCH" >"$d_/envmatch" || return 1; fi
+	# LENV: VAR=value words for the process only (env execs timeout at once)
+	# shellcheck disable=SC2086 # LENV is a word list
+	env ${LENV:-} /usr/bin/timeout -k 5 "$s_" "$x_" "$@" >"$d_/log" 2>&1 &
+}
+# procs <dir> [VAR=value]: pids (not this shell or its ancestors) whose whole
+# argv is one recorded in <dir>/argv, and whose environment has VAR=value
+# (given, or recorded in <dir>/envmatch by launch). <dir>/argv must be a
+# regular file in a directory of the run.
+procs() {
+	{ [ -f "$1/argv" ] && [ ! -L "$1/argv" ]; } || return 0
+	em=${2:-}
+	[ -n "$em" ] || { [ -f "$1/envmatch" ] && [ ! -L "$1/envmatch" ] && em=$(cat "$1/envmatch"); }
+	anc=$(ancestors)
 	for pd in /proc/[0-9]*; do
 		p=${pd#/proc/}
 		case "$anc" in *" $p "*) continue ;; esac
-		if [ "$1" = env ]; then env_has "$p" "$2" || continue; else argv_has "$p" "$2" || continue; fi
+		x=$({ od -An -tx1 -v "$pd/cmdline"; } 2>/dev/null | tr -d ' \n')
+		{ [ -n "$x" ] && grep -qxF -- "$x" "$1/argv"; } || continue
+		[ -z "$em" ] || env_has "$p" "$em" || continue
 		echo "$p"
 	done
 }
 # helper_busy <tag> <path>: a step of this script for <path> still runs
-# (another invocation with <tag> and <path> as arguments)
+# (another invocation with <tag> and <path> as arguments). Only keeps an
+# entry pending; never signalled.
 helper_busy() {
-	for p in $(procs argv "$2"); do
-		argv_has "$p" "$1" && { tr '\0' '\n' <"/proc/$p/cmdline"; } 2>/dev/null | grep -q '/tier-a-ctr\.sh$' && return 0
+	anc=$(ancestors)
+	for pd in /proc/[0-9]*; do
+		p=${pd#/proc/}
+		case "$anc" in *" $p "*) continue ;; esac
+		argv_has "$p" "$2" && argv_has "$p" "$1" &&
+			{ tr '\0' '\n' <"$pd/cmdline"; } 2>/dev/null | grep -q '/tier-a-ctr\.sh$' && return 0
 	done
 	return 1
 }
-# stop_procs <how> <match> <what>: TERM, then KILL, whatever matches; exit 1
-# if something still does
+# stop_procs <dir> <what> [VAR=value]: TERM, then KILL, what procs finds;
+# fail if anything is left
 stop_procs() {
-	ps_=$(procs "$1" "$2")
+	ps_=$(procs "$1" "${3:-}")
 	[ -n "$ps_" ] || return 0
+	echo "stopping $2: $(echo "$ps_" | wc -l) process(es) with a recorded argv"
 	# shellcheck disable=SC2086 # one pid per word
 	kill -TERM $ps_ 2>/dev/null
 	i=0
-	while [ -n "$(procs "$1" "$2")" ] && [ "$i" -lt 6 ]; do
+	while [ -n "$(procs "$1" "${3:-}")" ] && [ "$i" -lt 6 ]; do
 		sleep 1
 		i=$((i + 1))
 	done
-	ps_=$(procs "$1" "$2")
+	ps_=$(procs "$1" "${3:-}")
 	# shellcheck disable=SC2086
 	[ -z "$ps_" ] || kill -KILL $ps_ 2>/dev/null
 	sleep 1
-	ps_=$(procs "$1" "$2")
+	ps_=$(procs "$1" "${3:-}")
 	[ -z "$ps_" ] || {
-		echo "STILL RUNNING: $3 ($(echo "$ps_" | tr '\n' ' '))"
+		echo "STILL RUNNING: $2 ($(echo "$ps_" | tr '\n' ' '))"
 		return 1
 	}
 }
 # payload_elf <tool>: the ELF a payload wrapper in $T runs (wrappers exec "$p/root/...")
 payload_elf() {
 	w=$(readlink -f "$T/$1") || return 1
-	p=${w%/bin/*}
-	e=$(sed -n 's|^exec "\$p\(/root/[^"]*\)".*|\1|p' "$w")
+	wrapper_elf "$w"
+}
+# wrapper_elf <wrapper>: the ELF that one resolved payload wrapper execs
+wrapper_elf() {
+	p=${1%/bin/*}
+	e=$(sed -n 's|^exec "\$p\(/root/[^"]*\)".*|\1|p' "$1")
 	[ -n "$e" ] && [ -f "$p$e" ] && echo "$p$e"
+}
+# Per-run identifiers derived from <sid> (six digits), shared by links and net-rm
+ids() {
+	nt=lab7$1                                     # nft table
+	xm=0x7$1                                      # xfrm policy mark
+	sel="src 10.99.$((1$1 % 250)).0/24 dst 10.98.0.0/24 dir out"
+	qh=$(printf '%x' $((1$1 % 65000 + 1)))        # qdisc handle (major, hex)
 }
 # lname <sid> <sfx>: a link name of this run (IFNAMSIZ: 15 characters)
 lname() { echo "l7$1$2"; }
 # mklink <tag> <name> <ip link add args...>: add the link and give it the
-# run's alias at once; links-rm keys on both
+# run's alias at once; net-rm keys on both (or on the name alone, alias unset)
 mklink() {
 	t=$1 n=$2
 	shift 2
@@ -162,7 +236,12 @@ clean)
 		echo "already running: $(cat "$c") (pid ${p#/proc/})"
 		bad=1
 	done
-	[ "$bad" = 0 ] && echo "no l7$2* link, no ipsec0, no charon or openvpn running"
+	ids "$2"
+	"$T/nft" list table inet "$nt" >/dev/null 2>&1 && echo "nft table inet $nt exists" && bad=1
+	# shellcheck disable=SC2086 # sel is a word list
+	ip xfrm policy get $sel mark "$xm" mask 0xffffffff >/dev/null 2>&1 && echo "the run's xfrm policy exists" && bad=1
+	tc qdisc show dev "$IF" root | grep -q "^qdisc [a-z_]* $qh: " && echo "a root qdisc $qh: exists" && bad=1
+	[ "$bad" = 0 ] && echo "no l7$2* link, ipsec0, charon or openvpn; no lab7$2 nft table, xfrm policy or qdisc $qh:"
 	exit "$bad"
 	;;
 info)
@@ -214,35 +293,34 @@ links)
 			echo "FAIL  $m (ip tuntap): $(echo "$o" | tail -1)"
 		fi
 	done
-	step "L2TPv3 (ip l2tp add tunnel)"
-	tid=7${sid#?????}
-	ip l2tp add tunnel tunnel_id "$tid" peer_tunnel_id 7 encap udp local 172.18.0.2 remote 172.18.0.1 \
-		udp_sport 17017 udp_dport 1701 2>&1 | tail -1
-	ip l2tp show tunnel tunnel_id "$tid" 2>/dev/null | grep -q . && echo "OK    l2tp tunnel" && ip l2tp del tunnel tunnel_id "$tid"
+	ids "$sid"
+	step "L2TPv3: does the kernel answer the l2tp netlink family? (ip l2tp show, a read)"
+	o=$(ip l2tp show tunnel 2>&1) && echo "OK    l2tp answers${o:+: $o}" || echo "FAIL  $(echo "$o" | tail -1)"
 	step "xfrm: an ESP state (kernel IPsec SA) and a policy"
 	spi=0x7$sid
 	ip xfrm state add src 172.18.0.2 dst 172.18.0.1 proto esp spi "$spi" mode tunnel \
 		enc 'cbc(aes)' 0x00112233445566778899aabbccddeeff \
 		auth 'hmac(sha256)' 0x00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 2>&1 &&
 		echo "OK    esp state" && ip xfrm state del src 172.18.0.2 dst 172.18.0.1 proto esp spi "$spi"
-	sel="src 10.99.$((1${sid#????} % 250)).0/24 dst 10.98.0.0/24"
-	# shellcheck disable=SC2086
-	ip xfrm policy add $sel dir out tmpl src 172.18.0.2 dst 172.18.0.1 proto esp mode tunnel 2>&1 &&
-		echo "OK    policy" && ip xfrm policy del $sel dir out
+	# shellcheck disable=SC2086 # sel is a word list
+	ip xfrm policy add $sel mark "$xm" mask 0xffffffff tmpl src 172.18.0.2 dst 172.18.0.1 proto esp mode tunnel 2>&1 &&
+		echo "OK    policy" && ip xfrm policy del $sel mark "$xm" mask 0xffffffff
 	step "/dev/ppp: mknod (char 108,0) in a new directory"
 	newdir "$tag" "$d"
 	mknod "$d/ppp" c 108 0 2>&1 && ls -l "$d/ppp"
-	step "nftables: a table with a counter rule, then delete"
-	nt=lab7$sid
-	"$T/nft" add table inet "$nt" 2>&1 && "$T/nft" add chain inet "$nt" c '{ type filter hook output priority 0; }' &&
-		"$T/nft" add rule inet "$nt" c counter && echo "OK    nft table, chain, rule" && "$T/nft" delete table inet "$nt"
-	step "tc qdiscs on $IF"
-	for q in pfifo htb prio sfq fq_codel tbf netem cake ingress clsact; do
+	step "nftables: a new table (create, with the run's comment), a chain and a counter rule, then delete"
+	if "$T/nft" create table inet "$nt" "{ comment \"lab7-$tag\"; }" 2>&1; then
+		"$T/nft" add chain inet "$nt" c '{ type filter hook output priority 0; }' &&
+			"$T/nft" add rule inet "$nt" c counter && echo "OK    nft table, chain, rule"
+		"$T/nft" delete table inet "$nt"
+	fi
+	step "tc: root qdiscs on $IF (handle $qh:; add, never replace)"
+	for q in pfifo htb prio sfq fq_codel tbf netem cake; do
 		case $q in tbf) a="rate 1mbit burst 32k latency 50ms" ;; netem) a="delay 1ms" ;; *) a="" ;; esac
 		# shellcheck disable=SC2086
-		if o=$(tc qdisc add dev "$IF" root $q $a 2>&1); then
+		if o=$(tc qdisc add dev "$IF" root handle "$qh:" $q $a 2>&1); then
 			printf 'OK %s  ' "$q"
-			tc qdisc del dev "$IF" root
+			tc qdisc del dev "$IF" root handle "$qh:"
 		else
 			printf 'no %s (%s)  ' "$q" "$(echo "$o" | head -1 | sed 's/^Error: //; s/\.$//')"
 		fi
@@ -281,7 +359,7 @@ connect-retry-max 1
 verb 3
 EOF
 	step "openvpn client to $srv:1194/udp (as $(id -un)${tun:+, on $tun})"
-	timeout 25 "$T/openvpn" --config "$d/c.conf" >"$d/log" 2>&1 &
+	w=$(readlink -f "$T/openvpn") && launch "$d" 25 "$w" --config "$d/c.conf" || exit 1
 	wait_log "$d/log" 15 'Initialization Sequence Completed|ERROR|Exiting' || echo "(no result in 15 s)"
 	grep -E 'Peer Connection Initiated|TUNSETIFF|TUN/TAP device|net_addr_v4_add|Data Channel: cipher|Initialization Sequence|ERROR|Exiting' "$d/log" |
 		cut -c21- | head -8
@@ -293,7 +371,7 @@ EOF
 			echo "HTTP through the tunnel (curl, no raw socket): $(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://$pip/")"
 		fi
 	fi
-	stop_procs argv "$d/c.conf" openvpn
+	stop_procs "$d" openvpn
 	;;
 tun-make)
 	# as root: a persistent tun that node may attach to, with its address
@@ -306,7 +384,7 @@ ovsrv-start)
 	# as root: an OpenVPN TCP server on 1194 with a throwaway self-signed
 	# certificate. It accepts any user and password (auth-user-pass-verify
 	# /bin/true): RouterOS's client always sends both. It exits by itself
-	# after 50 s (timeout); ovsrv-stop ends it earlier.
+	# after 50 s (timeout, KILL 5 s later); ovsrv-stop ends it earlier.
 	tag=$2 d=$3
 	newdir "$tag" "$d" 700
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$d/key.pem" \
@@ -339,7 +417,7 @@ auth SHA256
 verb 3
 EOF
 	step "openvpn server, TCP 1194 (as $(id -un))"
-	timeout 50 "$T/openvpn" --config "$d/s.conf" >"$d/log" 2>&1 &
+	w=$(readlink -f "$T/openvpn") && launch "$d" 50 "$w" --config "$d/s.conf" || exit 1
 	wait_log "$d/log" 10 'Initialization Sequence Completed|ERROR|Exiting'
 	grep -E 'TCPv4_SERVER link local|TUN/TAP device|net_addr_v4_add|Initialization Sequence|ERROR|Exiting' "$d/log" | cut -c21-
 	grep -q 'Initialization Sequence Completed' "$d/log"
@@ -355,7 +433,7 @@ ovsrv-stop)
 		exit 0
 	fi
 	[ -f "$d/log" ] && grep -E 'authentication succeeded|Peer Connection Initiated|primary virtual IP|Data Channel: cipher' "$d/log" | cut -c21- | head -5
-	stop_procs argv "$d/s.conf" "openvpn server" || exit 1
+	stop_procs "$d" "openvpn server" || exit 1
 	echo "openvpn server from $d: not running"
 	;;
 ipsec)
@@ -420,10 +498,11 @@ EOF
 		pl=$pl:libstrongswan-$p.so
 	done
 	step "charon with kernel-libipsec (as $(id -un))"
-	LD_LIBRARY_PATH=$R/usr/lib/ipsec:$R/usr/lib/ipsec/plugins:$R/usr/lib/x86_64-linux-gnu LD_PRELOAD=$pl \
-		STRONGSWAN_CONF=$d/strongswan.conf timeout 40 "$R/usr/lib/ipsec/charon" >"$d/out" 2>&1 &
+	sc=STRONGSWAN_CONF=$d/strongswan.conf
+	LENV="LD_LIBRARY_PATH=$R/usr/lib/ipsec:$R/usr/lib/ipsec/plugins:$R/usr/lib/x86_64-linux-gnu LD_PRELOAD=$pl $sc" \
+		LMATCH=$sc launch "$d" 40 "$R/usr/lib/ipsec/charon" || exit 1
 	wait_log "$d/charon.log" 8 'loaded plugins|initialization failed' || sleep 1
-	grep -h -E 'TUN|loaded plugins|critical|unmet|initialization failed|unable to|not permitted' "$d/charon.log" "$d/out" 2>/dev/null |
+	grep -h -E 'TUN|loaded plugins|critical|unmet|initialization failed|unable to|not permitted' "$d/charon.log" "$d/log" 2>/dev/null |
 		grep -v "failed to load - " | sed 's/^[A-Z][a-z]* [0-9: ]*//' | sort -u | head -8
 	# swanctl's own plugin list names plugins the payload lacks; it says so
 	# on every call (and about absent credential directories), so drop that
@@ -431,7 +510,7 @@ EOF
 		SWANCTL_DIR=$d STRONGSWAN_CONF=$d/strongswan.conf "$T/swanctl" "$@" --uri "unix://$d/charon.vici" 2>&1 |
 			grep -v -E "failed to load - |^opening directory '$d/"
 	}
-	if [ -S "$d/charon.vici" ] && [ -n "$(procs env "STRONGSWAN_CONF=$d/strongswan.conf")" ]; then
+	if [ -S "$d/charon.vici" ] && [ -n "$(procs "$d" "$sc")" ]; then
 		sw --load-all | grep -E 'loaded connection|successfully|fail'
 		step "swanctl --initiate (IKEv2 to $peer)"
 		sw --initiate --child lab7 --timeout 15 | grep -E 'NAT|established|selected proposal|initiate|fail' | sed 's/^\[[A-Z]*\] //'
@@ -444,7 +523,7 @@ EOF
 	else
 		echo "charon is not running with a control socket"
 	fi
-	stop_procs env "STRONGSWAN_CONF=$d/strongswan.conf" charon || exit 1
+	stop_procs "$d" charon "$sc" || exit 1
 	echo "charon stopped; ipsec0: $(ip link show ipsec0 >/dev/null 2>&1 && echo present || echo gone);" \
 		"xfrm states: $(ip xfrm state 2>/dev/null | grep -c '^src'), policies: $(ip xfrm policy 2>/dev/null | grep -c '^src')"
 	;;
@@ -459,17 +538,42 @@ vxlan)
 	ip -s link show "$n" | awk 'f {print p, $1, "bytes", $2, "packets"; f=0} /RX:|TX:/ {p=$1; f=1}'
 	ip link del "$n"
 	;;
-links-rm)
-	# links-rm <tag> <sid>: delete links named l7<sid>... whose alias is lab7-<tag>
-	tag=$2 bad=0 n=0
-	for l in $(ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E "^l7$3"); do
-		if [ "$(cat "/sys/class/net/$l/ifalias" 2>/dev/null)" = "lab7-$tag" ]; then
-			ip link del "$l" && echo "deleted $l" && n=$((n + 1)) || bad=1
+net-rm)
+	# net-rm <tag> <sid>: remove what this script made in the kernel (see the
+	# header), then check nothing of it is left
+	tag=$2 bad=0
+	ids "$3"
+	run_links() { ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E "^l7$1"; }
+	for l in $(run_links "$3"); do
+		al=$(cat "/sys/class/net/$l/ifalias" 2>/dev/null)
+		if [ "$al" = "lab7-$tag" ] || [ -z "$al" ]; then
+			ip link del "$l" && echo "deleted link $l${al:+ ($al)}" || bad=1
 		else
-			echo "$l has another alias: left alone"
+			echo "link $l has the alias $al: left alone"
 		fi
 	done
-	[ "$n" = 0 ] && [ "$bad" = 0 ] && echo "no link of this run left"
+	if o=$("$T/nft" list table inet "$nt" 2>/dev/null); then
+		if printf '%s\n' "$o" | grep -qxF "	comment \"lab7-$tag\""; then
+			"$T/nft" delete table inet "$nt" && echo "deleted nft table inet $nt" || bad=1
+		else
+			echo "nft table inet $nt has no comment lab7-$tag: left alone"
+		fi
+	fi
+	# shellcheck disable=SC2086 # sel is a word list
+	if ip xfrm policy get $sel mark "$xm" mask 0xffffffff >/dev/null 2>&1; then
+		ip xfrm policy del $sel mark "$xm" mask 0xffffffff && echo "deleted the xfrm policy (mark $xm)" || bad=1
+	fi
+	if tc qdisc show dev "$IF" root | grep -q "^qdisc [a-z_]* $qh: "; then
+		tc qdisc del dev "$IF" root handle "$qh:" && echo "deleted root qdisc $qh:" || bad=1
+	fi
+	# check
+	l=$(for x in $(run_links "$3"); do [ "$(cat "/sys/class/net/$x/ifalias" 2>/dev/null)" = "lab7-$tag" ] && echo "$x"; done)
+	[ -z "$l" ] || { echo "left: links $l"; bad=1; }
+	"$T/nft" list table inet "$nt" 2>/dev/null | grep -qxF "	comment \"lab7-$tag\"" && { echo "left: nft table $nt"; bad=1; }
+	# shellcheck disable=SC2086
+	ip xfrm policy get $sel mark "$xm" mask 0xffffffff >/dev/null 2>&1 && { echo "left: xfrm policy"; bad=1; }
+	tc qdisc show dev "$IF" root | grep -q "^qdisc [a-z_]* $qh: " && { echo "left: qdisc $qh:"; bad=1; }
+	[ "$bad" = 0 ] && echo "nothing of this run left in the kernel"
 	exit "$bad"
 	;;
 rm-owned)
@@ -488,6 +592,8 @@ rm-owned)
 			if [ ! -e "$g" ] && [ ! -L "$g" ]; then
 				[ "$g" = "$f" ] && echo "absent: $f"
 			elif tagged "$tag" "$g"; then
+				# processes launched from it (exact argv in $g/argv) go first
+				stop_procs "$g" "processes from $g" || exit 1
 				rm_tagged "$g" && echo "removed $g" || exit 1
 			elif empty_tagname "$tag" "$g"; then
 				rmdir "$g" && echo "removed $g (empty)" || exit 1

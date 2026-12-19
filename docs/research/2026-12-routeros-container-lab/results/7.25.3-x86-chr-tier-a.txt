@@ -1,5 +1,5 @@
 
-## tier A on up016 (host) and peer7 (peer), 2026-12-19T18:38Z
+## tier A on up016 (host) and peer7 (peer), 2026-12-19T18:53Z
 up016> print /system/resource
 {"version":"7.25.3","architecture-name":"x86_64","board-name":"CHR QEMU Standard PC (i440FX + PIIX, 1996)"}
 peer7> print /system/resource
@@ -9,8 +9,8 @@ up016> print /container
 up016> print /ip/firewall/nat
 {"action":"masquerade","in-interface":null,"src-address":"172.31.99.0/24","dynamic":"false"}
 {"action":"masquerade","in-interface":"internal","src-address":null,"dynamic":"true"}
-app-t3code user=root$ tier-a-ctr.sh clean 125935
-no l7125935* link, no ipsec0, no charon or openvpn running
+app-t3code user=root$ tier-a-ctr.sh clean 814774
+no l7814774* link, ipsec0, charon or openvpn; no lab7814774 nft table, xfrm policy or qdisc e97f:
 app-t3code$ tier-a-ctr.sh info
 
 --- who and what
@@ -83,7 +83,7 @@ af_key ip6_udp_tunnel nft_tunnel ppp_deflate ppp_generic ppp_mppe pppoe pppoefp 
 108 ppp
 
 ## what the kernel lets the container make: links, xfrm, /dev/ppp, nftables, tc
-app-t3code$ tier-a-ctr.sh links 179770550125935 125935 /tmp/lab7m-n-179770550125935
+app-t3code$ tier-a-ctr.sh links 179770640814774 814774 /tmp/lab7m-n-179770640814774
 
 --- link types (as node): ip link add, then del
 FAIL  vxlan     RTNETLINK answers: Operation not permitted
@@ -105,24 +105,23 @@ FAIL  bridge    RTNETLINK answers: Operation not permitted
 FAIL  tun (ip tuntap): ioctl(TUNSETIFF): Operation not permitted
 FAIL  tap (ip tuntap): ioctl(TUNSETIFF): Operation not permitted
 
---- L2TPv3 (ip l2tp add tunnel)
-Error talking to the kernel
+--- L2TPv3: does the kernel answer the l2tp netlink family? (ip l2tp show, a read)
+FAIL  Error talking to the kernel
 
 --- xfrm: an ESP state (kernel IPsec SA) and a policy
 RTNETLINK answers: Operation not permitted
 RTNETLINK answers: Operation not permitted
 
 --- /dev/ppp: mknod (char 108,0) in a new directory
-mknod: /tmp/lab7m-n-179770550125935/ppp: Operation not permitted
+mknod: /tmp/lab7m-n-179770640814774/ppp: Operation not permitted
 
---- nftables: a table with a counter rule, then delete
-Error: Could not process rule: Operation not permitted
-add table inet lab7125935
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+--- nftables: a new table (create, with the run's comment), a chain and a counter rule, then delete
+Operation not permitted (you must be root)
+netlink: Error: cache initialization failed: Operation not permitted
 
---- tc qdiscs on veth-app-t3code
-no pfifo (RTNETLINK answers: Operation not permitted)  no htb (RTNETLINK answers: Operation not permitted)  no prio (RTNETLINK answers: Operation not permitted)  no sfq (RTNETLINK answers: Operation not permitted)  no fq_codel (RTNETLINK answers: Operation not permitted)  no tbf (RTNETLINK answers: Operation not permitted)  no netem (RTNETLINK answers: Operation not permitted)  no cake (RTNETLINK answers: Operation not permitted)  no ingress ("ingress" is a duplicate parent ID)  no clsact ("clsact" is a duplicate parent ID)  
-app-t3code user=root$ tier-a-ctr.sh links 179770550125935 125935 /tmp/lab7m-179770550125935
+--- tc: root qdiscs on veth-app-t3code (handle e97f:; add, never replace)
+no pfifo (RTNETLINK answers: Operation not permitted)  no htb (RTNETLINK answers: Operation not permitted)  no prio (RTNETLINK answers: Operation not permitted)  no sfq (RTNETLINK answers: Operation not permitted)  no fq_codel (RTNETLINK answers: Operation not permitted)  no tbf (RTNETLINK answers: Operation not permitted)  no netem (RTNETLINK answers: Operation not permitted)  no cake (RTNETLINK answers: Operation not permitted)  
+app-t3code user=root$ tier-a-ctr.sh links 179770640814774 814774 /tmp/lab7m-179770640814774
 
 --- link types (as root): ip link add, then del
 OK    vxlan
@@ -144,129 +143,133 @@ OK    bridge
 OK    tun (ip tuntap)
 OK    tap (ip tuntap)
 
---- L2TPv3 (ip l2tp add tunnel)
-Error talking to the kernel
+--- L2TPv3: does the kernel answer the l2tp netlink family? (ip l2tp show, a read)
+FAIL  Error talking to the kernel
 
 --- xfrm: an ESP state (kernel IPsec SA) and a policy
 RTNETLINK answers: Protocol not supported
 OK    policy
 
 --- /dev/ppp: mknod (char 108,0) in a new directory
-mknod: /tmp/lab7m-179770550125935/ppp: Operation not permitted
+mknod: /tmp/lab7m-179770640814774/ppp: Operation not permitted
 
---- nftables: a table with a counter rule, then delete
+--- nftables: a new table (create, with the run's comment), a chain and a counter rule, then delete
 OK    nft table, chain, rule
 
---- tc qdiscs on veth-app-t3code
-OK pfifo  no htb (Specified qdisc not found)  no prio (Specified qdisc not found)  no sfq (Specified qdisc not found)  no fq_codel (Specified qdisc not found)  no tbf (Specified qdisc not found)  no netem (Specified qdisc not found)  no cake (Specified qdisc not found)  no ingress ("ingress" is a duplicate parent ID)  no clsact ("clsact" is a duplicate parent ID)  
+--- tc: root qdiscs on veth-app-t3code (handle e97f:; add, never replace)
+OK pfifo  no htb (Specified qdisc not found)  no prio (Specified qdisc not found)  no sfq (Specified qdisc not found)  no fq_codel (Specified qdisc not found)  no tbf (Specified qdisc not found)  no netem (Specified qdisc not found)  no cake (Specified qdisc not found)  
 
 ## secrets for the container: a 0700 directory of node's
-app-t3code$ tier-a-ctr.sh secrets 179770550125935 /tmp/lab7a-179770550125935
-drwx------ 2 1000 1000 4096 Dec 19 18:38 /tmp/lab7a-179770550125935
+app-t3code$ tier-a-ctr.sh secrets 179770640814774 /tmp/lab7a-179770640814774
+drwx------ 2 1000 1000 4096 Dec 19 18:53 /tmp/lab7a-179770640814774
 
 ## OpenVPN, the container as client: UDP to peer7's ovpn-server, through the app's masquerade
-peer7> /certificate/add name=lab7ca-179770550125935 common-name=lab7ca-179770550125935 key-usage=key-cert-sign,crl-sign days-valid=2
-"*5"
-peer7> /certificate/sign lab7ca-179770550125935
+peer7> /certificate/add name=lab7ca-179770640814774 common-name=lab7ca-179770640814774 key-usage=key-cert-sign,crl-sign days-valid=2
+"*9"
+peer7> /certificate/sign lab7ca-179770640814774
 "  progress: |\r\n\r\n  progress: done"
-peer7> /certificate/add name=lab7srv-179770550125935 common-name=peer7 key-usage=digital-signature,key-encipherment,tls-server days-valid=2
-"*6"
-peer7> /certificate/sign lab7srv-179770550125935 ca=lab7ca-179770550125935
+peer7> /certificate/add name=lab7srv-179770640814774 common-name=peer7 key-usage=digital-signature,key-encipherment,tls-server days-valid=2
+"*A"
+peer7> /certificate/sign lab7srv-179770640814774 ca=lab7ca-179770640814774
 "  progress: /\r\n\r\n  progress: done"
-peer7> /ppp/profile/add name=lab7ovpn-179770550125935 local-address=10.44.0.1 comment=lab7-179770550125935
-"*3"
-peer7> /import lab7ovpn-179770550125935.rsc  (contents not shown: it holds a secret)
-peer7> /file/remove [find name=lab7ovpn-179770550125935.rsc]
+peer7> /ppp/profile/add name=lab7ovpn-179770640814774 local-address=10.44.0.1 comment=lab7-179770640814774
+"*5"
+peer7> /import lab7ovpn-179770640814774.rsc  (contents not shown: it holds a secret)
+peer7> /file/remove [find name=lab7ovpn-179770640814774.rsc]
 ""
-peer7> /interface/ovpn-server/server/add name=lab7ou-179770550125935 port=1194 protocol=udp mode=ip certificate=lab7srv-179770550125935 require-client-certificate=no auth=sha256 cipher=aes256-gcm default-profile=lab7ovpn-179770550125935 comment=lab7-179770550125935 disabled=no
-"*3"
-peer7> /certificate/export-certificate lab7ca-179770550125935 file-name=lab7ca-179770550125935
+peer7> /interface/ovpn-server/server/add name=lab7ou-179770640814774 port=1194 protocol=udp mode=ip certificate=lab7srv-179770640814774 require-client-certificate=no auth=sha256 cipher=aes256-gcm default-profile=lab7ovpn-179770640814774 comment=lab7-179770640814774 disabled=no
+"*5"
+peer7> /certificate/export-certificate lab7ca-179770640814774 file-name=lab7ca-179770640814774
 ""
-uploaded ca.crt to /tmp/lab7a-179770550125935/ca.crt
-uploaded ovpn.auth to /tmp/lab7a-179770550125935/ovpn.auth
-app-t3code$ tier-a-ctr.sh ovpn-client 179770550125935 /tmp/lab7a-179770550125935 /tmp/lab7oc-n-179770550125935 172.31.77.2 10.44.0.1
+uploaded ca.crt to /tmp/lab7a-179770640814774/ca.crt
+uploaded ovpn.auth to /tmp/lab7a-179770640814774/ovpn.auth
+app-t3code$ tier-a-ctr.sh ovpn-client 179770640814774 /tmp/lab7a-179770640814774 /tmp/lab7oc-n-179770640814774 172.31.77.2 10.44.0.1
 
 --- openvpn client to 172.31.77.2:1194/udp (as node)
 [peer7] Peer Connection Initiated with [AF_INET]172.31.77.2:1194
 ERROR: Cannot ioctl TUNSETIFF tun: Operation not permitted (errno=1)
 Exiting due to fatal error
-app-t3code user=root$ tier-a-ctr.sh ovpn-client 179770550125935 /tmp/lab7a-179770550125935 /tmp/lab7oc-179770550125935 172.31.77.2 10.44.0.1
+app-t3code user=root$ tier-a-ctr.sh ovpn-client 179770640814774 /tmp/lab7a-179770640814774 /tmp/lab7oc-179770640814774 172.31.77.2 10.44.0.1
 
 --- openvpn client to 172.31.77.2:1194/udp (as root)
 [peer7] Peer Connection Initiated with [AF_INET]172.31.77.2:1194
 TUN/TAP device tun0 opened
 net_addr_v4_add: 10.44.0.50/24 dev tun0
 Initialization Sequence Completed
-Data Channel: cipher 'AES-256-GCM', peer-id: 11
+Data Channel: cipher 'AES-256-GCM', peer-id: 8
 tun0             UNKNOWN        10.44.0.50/24 
-3 packets transmitted, 3 received, 0% packet loss, time 2104ms
-rtt min/avg/max/mdev = 0.563/0.584/0.602/0.016 ms
+3 packets transmitted, 3 received, 0% packet loss, time 2082ms
+rtt min/avg/max/mdev = 0.458/0.529/0.668/0.098 ms
+stopping openvpn: 2 process(es) with a recorded argv
 
 ## OpenVPN as node, on a tun root made for node (root runs once, node runs the tunnel)
-app-t3code user=root$ tier-a-ctr.sh tun-make 179770550125935 125935 10.44.0.50/24
-l7125935t: tun type tun persist on user node
-app-t3code$ tier-a-ctr.sh ovpn-client 179770550125935 /tmp/lab7a-179770550125935 /tmp/lab7oc-t-179770550125935 172.31.77.2 10.44.0.1 l7125935t
+app-t3code user=root$ tier-a-ctr.sh tun-make 179770640814774 814774 10.44.0.50/24
+l7814774t: tun type tun persist on user node
+app-t3code$ tier-a-ctr.sh ovpn-client 179770640814774 /tmp/lab7a-179770640814774 /tmp/lab7oc-t-179770640814774 172.31.77.2 10.44.0.1 l7814774t
 
---- openvpn client to 172.31.77.2:1194/udp (as node, on l7125935t)
+--- openvpn client to 172.31.77.2:1194/udp (as node, on l7814774t)
 [peer7] Peer Connection Initiated with [AF_INET]172.31.77.2:1194
-TUN/TAP device l7125935t opened
+TUN/TAP device l7814774t opened
 Initialization Sequence Completed
-Data Channel: cipher 'AES-256-GCM', peer-id: 8
-l7125935t        UP             10.44.0.50/24 
+Data Channel: cipher 'AES-256-GCM', peer-id: 11
+l7814774t        UP             10.44.0.50/24 
 HTTP through the tunnel (curl, no raw socket): 200
-app-t3code user=root$ tier-a-ctr.sh links-rm 179770550125935 125935
-deleted l7125935t
+stopping openvpn: 2 process(es) with a recorded argv
+app-t3code user=root$ tier-a-ctr.sh net-rm 179770640814774 814774
+deleted link l7814774t (lab7-179770640814774)
+nothing of this run left in the kernel
 peer7> /log/print where topics~"ovpn"
-<ovpn-lab7-179770550125935-1>: connected
-lab7-179770550125935 logged out, 2 0 0 0 0 from 172.31.77.1
-<ovpn-lab7-179770550125935>: disconnected
-lab7-179770550125935 logged in, 10.44.0.50 from 172.31.77.1
-<ovpn-lab7-179770550125935>: connected
-<ovpn-lab7-179770550125935-1>: terminating... - poll error
-lab7-179770550125935 logged out, 8 0 0 0 0 from 172.31.77.1
-<ovpn-lab7-179770550125935-1>: disconnected
+<ovpn-lab7-179770640814774>: disconnected
+lab7-179770640814774 logged in, 10.44.0.50 from 172.31.77.1
+<ovpn-lab7-179770640814774>: connected
+lab7-179770640814774 logged in, 10.44.0.50 from 172.31.77.1
+<ovpn-lab7-179770640814774-1>: connected
+<ovpn-lab7-179770640814774>: terminating... - poll error
+lab7-179770640814774 logged out, 8 0 0 0 0 from 172.31.77.1
+<ovpn-lab7-179770640814774>: disconnected
 
 ## OpenVPN, up016 as client: TCP to an OpenVPN server in the container
-app-t3code user=root$ tier-a-ctr.sh ovsrv-start 179770550125935 /tmp/lab7os-179770550125935
+app-t3code user=root$ tier-a-ctr.sh ovsrv-start 179770640814774 /tmp/lab7os-179770640814774
 
 --- openvpn server, TCP 1194 (as root)
 TUN/TAP device tun0 opened
 net_addr_v4_add: 10.46.0.1/24 dev tun0
 TCPv4_SERVER link local (bound): [AF_INET][undef]:1194
 Initialization Sequence Completed
-up016> /interface/ovpn-client/add name=lab7oc-179770550125935 connect-to=172.18.0.2 port=1194 protocol=tcp mode=ip user=lab7 password=lab7 cipher=aes256-gcm auth=sha256 verify-server-certificate=no add-default-route=no comment=lab7-179770550125935
-"*19"
-up016> /interface/ovpn-client/monitor lab7oc-179770550125935 once
-"             ;;; lab7-179770550125935\r\n         status: connected           \r\n         uptime: 9s                  \r\n       encoding: AES-256-GCM/SHA256  \r\n            mtu: 1500                \r\n  local-address: 10.46.0.2           "
+up016> /interface/ovpn-client/add name=lab7oc-179770640814774 connect-to=172.18.0.2 port=1194 protocol=tcp mode=ip user=lab7 password=lab7 cipher=aes256-gcm auth=sha256 verify-server-certificate=no add-default-route=no comment=lab7-179770640814774
+"*1D"
+up016> /interface/ovpn-client/monitor lab7oc-179770640814774 once
+"             ;;; lab7-179770640814774\r\n         status: connected           \r\n         uptime: 8s                  \r\n       encoding: AES-256-GCM/SHA256  \r\n            mtu: 1500                \r\n  local-address: 10.46.0.2           "
 up016> /ping 10.46.0.1 count=3
-"  SEQ HOST                                     SIZE TTL TIME       STATUS      \r\n    0 10.46.0.1                                  56  64 185us     \r\n    1 10.46.0.1                                  56  64 411us     \r\n    2 10.46.0.1                                  56  64 457us     \r\n    sent=3 received=3 packet-loss=0% min-rtt=185us avg-rtt=351us \r\n   max-rtt=457us "
-up016> /interface/ovpn-client/remove [find name=lab7oc-179770550125935]
+"  SEQ HOST                                     SIZE TTL TIME       STATUS      \r\n    0 10.46.0.1                                  56  64 238us     \r\n    1 10.46.0.1                                  56  64 438us     \r\n    2 10.46.0.1                                  56  64 466us     \r\n    sent=3 received=3 packet-loss=0% min-rtt=238us avg-rtt=380us \r\n   max-rtt=466us "
+up016> /interface/ovpn-client/remove [find name=lab7oc-179770640814774]
 ""
-app-t3code user=root$ tier-a-ctr.sh ovsrv-stop 179770550125935 /tmp/lab7os-179770550125935
-172.18.0.1:42704 TLS: Username/Password authentication succeeded for username 'lab7' [CN SET]
-172.18.0.1:42704 [lab7] Peer Connection Initiated with [AF_INET]172.18.0.1:42704
-lab7/172.18.0.1:42704 MULTI: primary virtual IP for lab7/172.18.0.1:42704: 10.46.0.2
-lab7/172.18.0.1:42704 Data Channel: cipher 'AES-256-GCM', peer-id: 0
-openvpn server from /tmp/lab7os-179770550125935: not running
+app-t3code user=root$ tier-a-ctr.sh ovsrv-stop 179770640814774 /tmp/lab7os-179770640814774
+172.18.0.1:42712 TLS: Username/Password authentication succeeded for username 'lab7' [CN SET]
+172.18.0.1:42712 [lab7] Peer Connection Initiated with [AF_INET]172.18.0.1:42712
+lab7/172.18.0.1:42712 MULTI: primary virtual IP for lab7/172.18.0.1:42712: 10.46.0.2
+lab7/172.18.0.1:42712 Data Channel: cipher 'AES-256-GCM', peer-id: 0
+stopping openvpn server: 2 process(es) with a recorded argv
+openvpn server from /tmp/lab7os-179770640814774: not running
 
 ## IPsec IKEv2 (PSK), the container as initiator to peer7, through the app's masquerade
-peer7> /interface/bridge/add name=lab7lo-179770550125935 protocol-mode=none comment=lab7-179770550125935
-"*F"
-peer7> /ip/address/add address=10.77.77.1/24 interface=lab7lo-179770550125935 comment=lab7-179770550125935
-"*19"
-peer7> /ip/ipsec/profile/add name=lab7-179770550125935 hash-algorithm=sha256 enc-algorithm=aes-256 dh-group=modp2048
+peer7> /interface/bridge/add name=lab7lo-179770640814774 protocol-mode=none comment=lab7-179770640814774
+"*13"
+peer7> /ip/address/add address=10.77.77.1/24 interface=lab7lo-179770640814774 comment=lab7-179770640814774
+"*23"
+peer7> /ip/ipsec/profile/add name=lab7-179770640814774 hash-algorithm=sha256 enc-algorithm=aes-256 dh-group=modp2048
 "*B"
-peer7> /ip/ipsec/proposal/add name=lab7-179770550125935 auth-algorithms=sha256 enc-algorithms=aes-256-cbc pfs-group=none
+peer7> /ip/ipsec/proposal/add name=lab7-179770640814774 auth-algorithms=sha256 enc-algorithms=aes-256-cbc pfs-group=none
 "*1"
-peer7> /ip/ipsec/peer/add name=lab7-179770550125935 address=172.31.77.1/32 exchange-mode=ike2 profile=lab7-179770550125935 passive=yes comment=lab7-179770550125935
+peer7> /ip/ipsec/peer/add name=lab7-179770640814774 address=172.31.77.1/32 exchange-mode=ike2 profile=lab7-179770640814774 passive=yes comment=lab7-179770640814774
 "*1"
-peer7> /import lab7ipsec-179770550125935.rsc  (contents not shown: it holds a secret)
-peer7> /file/remove [find name=lab7ipsec-179770550125935.rsc]
+peer7> /import lab7ipsec-179770640814774.rsc  (contents not shown: it holds a secret)
+peer7> /file/remove [find name=lab7ipsec-179770640814774.rsc]
 ""
-peer7> /ip/ipsec/policy/add src-address=10.77.77.0/24 dst-address=172.18.0.2/32 tunnel=yes peer=lab7-179770550125935 proposal=lab7-179770550125935 comment=lab7-179770550125935
+peer7> /ip/ipsec/policy/add src-address=10.77.77.0/24 dst-address=172.18.0.2/32 tunnel=yes peer=lab7-179770640814774 proposal=lab7-179770640814774 comment=lab7-179770640814774
 "*1000000"
-uploaded psk to /tmp/lab7a-179770550125935/psk
-app-t3code$ tier-a-ctr.sh ipsec 179770550125935 /tmp/lab7a-179770550125935 /tmp/lab7ip-n-179770550125935 172.31.77.2 172.18.0.2 10.77.77.0/24 10.77.77.1
+uploaded psk to /tmp/lab7a-179770640814774/psk
+app-t3code$ tier-a-ctr.sh ipsec 179770640814774 /tmp/lab7a-179770640814774 /tmp/lab7ip-n-179770640814774 172.31.77.2 172.18.0.2 10.77.77.0/24 10.77.77.1
 
 --- charon with kernel-libipsec (as node)
 00[DMN] initialization failed - aborting charon
@@ -279,7 +282,7 @@ app-t3code$ tier-a-ctr.sh ipsec 179770550125935 /tmp/lab7a-179770550125935 /tmp/
 00[LIB] feature CUSTOM:libcharon in critical plugin 'charon' has unmet dependency: CUSTOM:kernel-ipsec
 charon is not running with a control socket
 charon stopped; ipsec0: gone; xfrm states: 0, policies: 0
-app-t3code user=root$ tier-a-ctr.sh ipsec 179770550125935 /tmp/lab7a-179770550125935 /tmp/lab7ip-179770550125935 172.31.77.2 172.18.0.2 10.77.77.0/24 10.77.77.1
+app-t3code user=root$ tier-a-ctr.sh ipsec 179770640814774 /tmp/lab7a-179770640814774 /tmp/lab7ip-179770640814774 172.31.77.2 172.18.0.2 10.77.77.0/24 10.77.77.1
 
 --- charon with kernel-libipsec (as root)
 00[LIB] created TUN device: ipsec0
@@ -293,151 +296,152 @@ selected proposal: IKE:AES_CBC_256/HMAC_SHA2_256_128/PRF_HMAC_SHA2_256/MODP_2048
 local host is behind NAT, sending keep alives
 IKE_SA lab7[1] established between 172.18.0.2[172.18.0.2]...172.31.77.2[172.31.77.2]
 selected proposal: ESP:AES_CBC_256/HMAC_SHA2_256_128/NO_EXT_SEQ
-CHILD_SA lab7{1} established with SPIs 06cb7b67_i 1bcd2b2b_o and TS 172.18.0.2/32 === 10.77.77.0/24
+CHILD_SA lab7{1} established with SPIs 6c6fd1bb_i 28aa46a1_o and TS 172.18.0.2/32 === 10.77.77.0/24
 initiate completed successfully
-3 packets transmitted, 3 received, 0% packet loss, time 2066ms
-rtt min/avg/max/mdev = 0.662/0.670/0.684/0.009 ms
-lab7: #1, ESTABLISHED, IKEv2, 5e75942bfd626a60_i* 51ae3f16ff4b0259_r
+3 packets transmitted, 3 received, 0% packet loss, time 2088ms
+rtt min/avg/max/mdev = 0.537/0.660/0.797/0.106 ms
+lab7: #1, ESTABLISHED, IKEv2, 9d80c0fec021be05_i* cdf1170d101f99f4_r
 lab7: #1, reqid 1, INSTALLED, TUNNEL-in-UDP, ESP:AES_CBC-256/HMAC_SHA2_256_128
 in <spi>,    252 bytes,     3 packets,     0s ago
 out <spi>,    252 bytes,     3 packets,     0s ago
+stopping charon: 2 process(es) with a recorded argv
 charon stopped; ipsec0: gone; xfrm states: 0, policies: 0
 peer7> /log/print where topics~"ipsec"
-new ike2 SA (R): lab7-179770550125935 172.31.77.1[500]-172.31.77.2[500] 5e75942bfd626a60:51ae3f16ff4b0259
-peer authorized: lab7-179770550125935 (address:172.18.0.2 (PSK)) 172.31.77.1-172.31.77.2 5e75942bfd626a60:51ae3f16ff4b0259
-killing ike2 SA: lab7-179770550125935 (address:172.18.0.2 (PSK)) 172.31.77.1-172.31.77.2 5e75942bfd626a60:51ae3f16ff4b0259
+new ike2 SA (R): lab7-179770640814774 172.31.77.1[500]-172.31.77.2[500] 9d80c0fec021be05:cdf1170d101f99f4
+peer authorized: lab7-179770640814774 (address:172.18.0.2 (PSK)) 172.31.77.1-172.31.77.2 9d80c0fec021be05:cdf1170d101f99f4
+killing ike2 SA: lab7-179770640814774 (address:172.18.0.2 (PSK)) 172.31.77.1-172.31.77.2 9d80c0fec021be05:cdf1170d101f99f4
 
 ## VXLAN to up016 (on the app bridge)
-up016> /interface/vxlan/add name=lab7vx-179770550125935 vni=42 port=4789 comment=lab7-179770550125935
-"*1A"
-up016> /interface/vxlan/vteps/add interface=lab7vx-179770550125935 remote-ip=172.18.0.2 comment=lab7-179770550125935
-"*3"
-up016> /ip/address/add address=10.42.0.1/30 interface=lab7vx-179770550125935 comment=lab7-179770550125935
-"*F"
-app-t3code$ tier-a-ctr.sh vxlan 179770550125935 125935 h 42 172.18.0.1 10.42.0.2/30 10.42.0.1
+up016> /interface/vxlan/add name=lab7vx-179770640814774 vni=42 port=4789 comment=lab7-179770640814774
+"*1E"
+up016> /interface/vxlan/vteps/add interface=lab7vx-179770640814774 remote-ip=172.18.0.2 comment=lab7-179770640814774
+"*5"
+up016> /ip/address/add address=10.42.0.1/30 interface=lab7vx-179770640814774 comment=lab7-179770640814774
+"*13"
+app-t3code$ tier-a-ctr.sh vxlan 179770640814774 814774 h 42 172.18.0.1 10.42.0.2/30 10.42.0.1
 
 --- VXLAN 42 to 172.18.0.1:4789 (as node)
 RTNETLINK answers: Operation not permitted
-app-t3code user=root$ tier-a-ctr.sh vxlan 179770550125935 125935 h 42 172.18.0.1 10.42.0.2/30 10.42.0.1
+app-t3code user=root$ tier-a-ctr.sh vxlan 179770640814774 814774 h 42 172.18.0.1 10.42.0.2/30 10.42.0.1
 
 --- VXLAN 42 to 172.18.0.1:4789 (as root)
-3 packets transmitted, 3 received, 0% packet loss, time 2067ms
-rtt min/avg/max/mdev = 0.041/0.072/0.125/0.037 ms
-10.42.0.1 lladdr 42:a3:dc:b3:80:d4 REACHABLE 
-RX: 1406 bytes 13 packets
+3 packets transmitted, 3 received, 0% packet loss, time 2060ms
+rtt min/avg/max/mdev = 0.046/0.061/0.088/0.018 ms
+10.42.0.1 lladdr 0e:05:58:93:eb:60 REACHABLE 
+RX: 1290 bytes 12 packets
 TX: 712 bytes 10 packets
 
 ## VXLAN to peer7 (beyond up016): first through the app's masquerade, then past it
-peer7> /interface/vxlan/add name=lab7vx-179770550125935 vni=43 port=4789 comment=lab7-179770550125935
-"*10"
-peer7> /interface/vxlan/vteps/add interface=lab7vx-179770550125935 remote-ip=172.18.0.2 comment=lab7-179770550125935
-"*4"
-peer7> /ip/address/add address=10.43.0.1/30 interface=lab7vx-179770550125935 comment=lab7-179770550125935
-"*1A"
-app-t3code user=root$ tier-a-ctr.sh vxlan 179770550125935 125935 p 43 172.31.77.2 10.43.0.2/30 10.43.0.1
+peer7> /interface/vxlan/add name=lab7vx-179770640814774 vni=43 port=4789 comment=lab7-179770640814774
+"*14"
+peer7> /interface/vxlan/vteps/add interface=lab7vx-179770640814774 remote-ip=172.18.0.2 comment=lab7-179770640814774
+"*6"
+peer7> /ip/address/add address=10.43.0.1/30 interface=lab7vx-179770640814774 comment=lab7-179770640814774
+"*24"
+app-t3code user=root$ tier-a-ctr.sh vxlan 179770640814774 814774 p 43 172.31.77.2 10.43.0.2/30 10.43.0.1
 
 --- VXLAN 43 to 172.31.77.2:4789 (as root)
-3 packets transmitted, 0 received, +3 errors, 100% packet loss, time 2099ms
+3 packets transmitted, 0 received, +3 errors, 100% packet loss, time 2089ms
 pipe 3
-RX: 1222 bytes 10 packets
+RX: 1126 bytes 9 packets
 TX: 516 bytes 9 packets
 peer7> print /interface/vxlan/fdb
-{"remote-ip":"172.31.77.1","mac-address":"12:BA:7F:E4:D5:14"}
-up016> /ip/firewall/nat/add chain=srcnat action=accept src-address=172.18.0.2 dst-address=172.31.77.2 place-before=0 comment=lab7-179770550125935
-"*B"
-up016> /ip/firewall/connection/remove [find where protocol=udp and dst-port=4789 and src-address~"^172.18.0.2" and dst-address~"^172.31.77.2"]
+{"remote-ip":"172.31.77.1","mac-address":"CE:D4:2D:18:9B:8C"}
+up016> /ip/firewall/nat/add chain=srcnat action=accept src-address=172.18.0.2 dst-address=172.31.77.2 place-before=0 comment=lab7-179770640814774
+"*D"
+up016> /ip/firewall/connection/remove [find where protocol=udp and src-address=172.18.0.2 and dst-address=172.31.77.2 and dst-port=4789]
 ""
-app-t3code user=root$ tier-a-ctr.sh vxlan 179770550125935 125935 p 43 172.31.77.2 10.43.0.2/30 10.43.0.1
+app-t3code user=root$ tier-a-ctr.sh vxlan 179770640814774 814774 p 43 172.31.77.2 10.43.0.2/30 10.43.0.1
 
 --- VXLAN 43 to 172.31.77.2:4789 (as root)
-3 packets transmitted, 3 received, 0% packet loss, time 2120ms
-rtt min/avg/max/mdev = 0.496/0.655/0.922/0.189 ms
-10.43.0.1 lladdr ae:20:73:42:4b:2c REACHABLE 
-RX: 974 bytes 8 packets
+3 packets transmitted, 3 received, 0% packet loss, time 2050ms
+rtt min/avg/max/mdev = 0.377/0.613/0.867/0.200 ms
+10.43.0.1 lladdr 96:a6:84:95:dd:aa REACHABLE 
+RX: 280 bytes 4 packets
 TX: 712 bytes 10 packets
 peer7> print /interface/vxlan/fdb
-{"remote-ip":"172.31.77.1","mac-address":"12:BA:7F:E4:D5:14"}
-{"remote-ip":"172.18.0.2","mac-address":"02:08:DA:96:39:58"}
+{"remote-ip":"172.31.77.1","mac-address":"CE:D4:2D:18:9B:8C"}
+{"remote-ip":"172.18.0.2","mac-address":"42:EA:6A:C6:9F:1F"}
 up016> print /ip/firewall/nat
 {"action":"accept","packets":"6","bytes":"692"}
 
 ## teardown (undo /home/amm0bot/.local/state/tier-a/up016,peer7.state, last first)
-up016> /ip/firewall/nat/remove [find where comment="lab7-179770550125935"]
+up016> /ip/firewall/nat/remove [find where comment="lab7-179770640814774"]
 ""
-peer7> /ip/address/remove [find where comment="lab7-179770550125935"]
+peer7> /ip/address/remove [find where comment="lab7-179770640814774"]
 ""
-peer7> /interface/vxlan/vteps/remove [find where comment="lab7-179770550125935"]
+peer7> /interface/vxlan/vteps/remove [find where comment="lab7-179770640814774"]
 ""
-peer7> /interface/vxlan/remove [find where name="lab7vx-179770550125935"]
+peer7> /interface/vxlan/remove [find where name="lab7vx-179770640814774"]
 ""
-up016> /ip/address/remove [find where comment="lab7-179770550125935"]
+up016> /ip/address/remove [find where comment="lab7-179770640814774"]
 ""
-up016> /interface/vxlan/vteps/remove [find where comment="lab7-179770550125935"]
+up016> /interface/vxlan/vteps/remove [find where comment="lab7-179770640814774"]
 ""
-up016> /interface/vxlan/remove [find where name="lab7vx-179770550125935"]
+up016> /interface/vxlan/remove [find where name="lab7vx-179770640814774"]
 ""
-app-t3code user=root$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7ip-179770550125935
-removed /tmp/lab7ip-179770550125935
-app-t3code$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7ip-n-179770550125935
-removed /tmp/lab7ip-n-179770550125935
-peer7> /ip/ipsec/policy/remove [find where comment="lab7-179770550125935"]
+app-t3code user=root$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7ip-179770640814774
+removed /tmp/lab7ip-179770640814774
+app-t3code$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7ip-n-179770640814774
+removed /tmp/lab7ip-n-179770640814774
+peer7> /ip/ipsec/policy/remove [find where comment="lab7-179770640814774"]
 ""
-peer7> /file/remove [find where name="lab7ipsec-179770550125935.rsc"]
+peer7> /file/remove [find where name="lab7ipsec-179770640814774.rsc"]
 ""
-peer7> /ip/ipsec/identity/remove [find where comment="lab7-179770550125935"]
+peer7> /ip/ipsec/identity/remove [find where comment="lab7-179770640814774"]
 ""
-peer7> /ip/ipsec/peer/remove [find where name="lab7-179770550125935"]
+peer7> /ip/ipsec/peer/remove [find where name="lab7-179770640814774"]
 ""
-peer7> /ip/ipsec/proposal/remove [find where name="lab7-179770550125935"]
+peer7> /ip/ipsec/proposal/remove [find where name="lab7-179770640814774"]
 ""
-peer7> /ip/ipsec/profile/remove [find where name="lab7-179770550125935"]
+peer7> /ip/ipsec/profile/remove [find where name="lab7-179770640814774"]
 ""
-peer7> /ip/address/remove [find where comment="lab7-179770550125935"]
+peer7> /ip/address/remove [find where comment="lab7-179770640814774"]
 ""
-peer7> /interface/bridge/remove [find where name="lab7lo-179770550125935"]
+peer7> /interface/bridge/remove [find where name="lab7lo-179770640814774"]
 ""
-up016> /interface/ovpn-client/remove [find where name="lab7oc-179770550125935"]
+up016> /interface/ovpn-client/remove [find where name="lab7oc-179770640814774"]
 ""
-app-t3code user=root$ tier-a-ctr.sh ovsrv-stop 179770550125935 /tmp/lab7os-179770550125935
-172.18.0.1:42704 TLS: Username/Password authentication succeeded for username 'lab7' [CN SET]
-172.18.0.1:42704 [lab7] Peer Connection Initiated with [AF_INET]172.18.0.1:42704
-lab7/172.18.0.1:42704 MULTI: primary virtual IP for lab7/172.18.0.1:42704: 10.46.0.2
-lab7/172.18.0.1:42704 Data Channel: cipher 'AES-256-GCM', peer-id: 0
-openvpn server from /tmp/lab7os-179770550125935: not running
-app-t3code user=root$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7os-179770550125935
-removed /tmp/lab7os-179770550125935
-app-t3code$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7oc-t-179770550125935
-removed /tmp/lab7oc-t-179770550125935
-app-t3code user=root$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7oc-179770550125935
-removed /tmp/lab7oc-179770550125935
-app-t3code$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7oc-n-179770550125935
-removed /tmp/lab7oc-n-179770550125935
-peer7> /file/remove [find where name="lab7ca-179770550125935.crt"]
+app-t3code user=root$ tier-a-ctr.sh ovsrv-stop 179770640814774 /tmp/lab7os-179770640814774
+172.18.0.1:42712 TLS: Username/Password authentication succeeded for username 'lab7' [CN SET]
+172.18.0.1:42712 [lab7] Peer Connection Initiated with [AF_INET]172.18.0.1:42712
+lab7/172.18.0.1:42712 MULTI: primary virtual IP for lab7/172.18.0.1:42712: 10.46.0.2
+lab7/172.18.0.1:42712 Data Channel: cipher 'AES-256-GCM', peer-id: 0
+openvpn server from /tmp/lab7os-179770640814774: not running
+app-t3code user=root$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7os-179770640814774
+removed /tmp/lab7os-179770640814774
+app-t3code$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7oc-t-179770640814774
+removed /tmp/lab7oc-t-179770640814774
+app-t3code user=root$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7oc-179770640814774
+removed /tmp/lab7oc-179770640814774
+app-t3code$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7oc-n-179770640814774
+removed /tmp/lab7oc-n-179770640814774
+peer7> /file/remove [find where name="lab7ca-179770640814774.crt"]
 ""
-peer7> /interface/ovpn-server/server/remove [find where name="lab7ou-179770550125935"]
+peer7> /interface/ovpn-server/server/remove [find where name="lab7ou-179770640814774"]
 ""
-peer7> /file/remove [find where name="lab7ovpn-179770550125935.rsc"]
+peer7> /file/remove [find where name="lab7ovpn-179770640814774.rsc"]
 ""
-peer7> /ppp/secret/remove [find where name="lab7-179770550125935"]
+peer7> /ppp/secret/remove [find where name="lab7-179770640814774"]
 ""
-peer7> /ppp/profile/remove [find where name="lab7ovpn-179770550125935"]
+peer7> /ppp/profile/remove [find where name="lab7ovpn-179770640814774"]
 ""
-peer7> /certificate/remove [find where name="lab7srv-179770550125935"]
+peer7> /certificate/remove [find where name="lab7srv-179770640814774"]
 ""
-peer7> /certificate/remove [find where name="lab7ca-179770550125935"]
+peer7> /certificate/remove [find where name="lab7ca-179770640814774"]
 ""
-app-t3code$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7a-179770550125935
-removed /tmp/lab7a-179770550125935
-app-t3code user=root$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7m-179770550125935
-removed /tmp/lab7m-179770550125935
-app-t3code$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/lab7m-n-179770550125935
-removed /tmp/lab7m-n-179770550125935
-app-t3code user=root$ tier-a-ctr.sh links-rm 179770550125935 125935
-no link of this run left
-app-t3code user=root$ tier-a-ctr.sh rm-owned 179770550125935 /tmp/tier-a-up-179770550125935.sh /tmp/tier-a-179770550125935
-absent: /tmp/tier-a-up-179770550125935.sh
-removed /tmp/tier-a-179770550125935
-app-t3code user=root$ tier-a-ctr.sh rm-owned 179770550125935-td /tmp/tier-a-up-179770550125935-td.sh /tmp/tier-a-179770550125935-td
-absent: /tmp/tier-a-up-179770550125935-td.sh
-removed /tmp/tier-a-179770550125935-td
+app-t3code$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7a-179770640814774
+removed /tmp/lab7a-179770640814774
+app-t3code user=root$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7m-179770640814774
+removed /tmp/lab7m-179770640814774
+app-t3code$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/lab7m-n-179770640814774
+removed /tmp/lab7m-n-179770640814774
+app-t3code user=root$ tier-a-ctr.sh net-rm 179770640814774 814774
+nothing of this run left in the kernel
+app-t3code user=root$ tier-a-ctr.sh rm-owned 179770640814774 /tmp/tier-a-up-179770640814774.sh /tmp/tier-a-179770640814774
+absent: /tmp/tier-a-up-179770640814774.sh
+removed /tmp/tier-a-179770640814774
+app-t3code user=root$ tier-a-ctr.sh rm-owned 179770640814774-td /tmp/tier-a-up-179770640814774-td.sh /tmp/tier-a-179770640814774-td
+absent: /tmp/tier-a-up-179770640814774-td.sh
+removed /tmp/tier-a-179770640814774-td
 teardown complete

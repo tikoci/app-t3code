@@ -833,23 +833,37 @@ are willing to trust to root**, as for tier R: root in the container runs
 The probe stops before it changes anything if the peer already has an
 OpenVPN server on 1194, an IPsec peer for the host's link address or an
 address in `10.77.77.0/24`, if either router already uses VXLAN 42 or 43, or
-if the container already has one of the run's link names, an `ipsec0`, or
-a `charon` or `openvpn` running.
+if the container already has one of the run's link names, an `ipsec0`, a
+`charon` or `openvpn` running, or the `nft` table, `xfrm` policy or root
+qdisc the run would make.
 
 Clean-up follows tier R's journal. Every RouterOS item is journalled before
 it is added, by a name or comment that carries the run's tag, and so is
 every directory in the container (published with the tag in `.owner`).
 New in tier A:
 
-- **Links.** Every link the container makes is named `l7<sid>…`, from the
-  tag's last six digits (link names have 15 characters), and gets the
-  alias `lab7-<tag>` at once. `links-rm` deletes only links with both.
+- **Kernel objects.** The helper's own objects are removed by one `net-rm`
+  journal entry, written once `clean` has found none of them:
+  - links named `l7<sid>…`, from the tag's last six digits (link names have
+    15 characters), with the alias `lab7-<tag>` set right after the add. A
+    link with that name and no alias is the run's too (an add interrupted
+    before its alias), since `clean` found none at the start.
+  - an `nft` table made with `create` (which refuses an existing one) and
+    the comment `lab7-<tag>`, removed only with that comment
+  - an `xfrm` policy and a root qdisc, keyed by a mark and a handle derived
+    from the same digits; the qdisc is added, never replaced
+
+  Devices a daemon makes (`tun0`, `ipsec0`) go with the daemon. `net-rm`
+  checks afterwards that nothing of the run is left.
 - **Processes.** Every process a step starts in the background runs under
-  `timeout`, at most 50 s, so it can't outlive a lost reply by more than
-  the 75 s teardown already waits. The OpenVPN server spans host steps.
-  `ovsrv-stop` ends it, found by its exact config path in `/proc`, and
-  confirms it is gone. `charon` is found by its `STRONGSWAN_CONF` in
-  `/proc/<pid>/environ`.
+  `timeout -k 5`, at most 50 s, so it can't outlive a lost reply by more
+  than the 75 s teardown already waits. At launch the helper records each
+  argv the process can show (the `timeout` supervisor, the payload wrapper
+  and the ELF it execs) in its directory, and for `charon`, whose argv is
+  only its path, also the `STRONGSWAN_CONF` it must have in its
+  environment. Only processes that match exactly are signalled: by the
+  step itself, by `ovsrv-stop` for the OpenVPN server, which spans host
+  steps, and by `rm-owned` before it removes the directory.
 - **Secrets.** The OpenVPN password and the IPsec PSK are random. Each
   reaches the peer as an uploaded `.rsc` that is imported and deleted
   (tier U). It reaches the container as an upload into a 0700 directory of
@@ -871,11 +885,12 @@ and then, where root is the question, as `user=root`. The evidence:
   `wireguard-go` built on the lab host, ZeroTier, `/dev/ppp` in a
   privileged container, and how the VXLAN NAT problem was found
 
-Every row ran in the unprivileged app container, first as `node` (uid 1000,
-CapEff 0) and then as root (full capability set). It comes from the
-transcript unless it says *exploratory*. "Host" is `up016`, `172.18.0.1` on
-the app bridge. "Peer" is `peer7`, `172.31.77.2` beyond it, reached through
-the app's masquerade unless the row says otherwise.
+Every row ran in the unprivileged app container, as `node` (uid 1000,
+CapEff 0) and as root (full capability set), except where a cell says
+"—" or "not tried". It comes from the transcript unless it says
+*exploratory*. "Host" is `up016`, `172.18.0.1` on the app bridge. "Peer" is
+`peer7`, `172.31.77.2` beyond it, reached through the app's masquerade
+unless the row says otherwise.
 
 | RouterOS side | Tunnel | Tool in the image (group) | Opened by | As `node` | As root |
 |---|---|---|---|---|---|
@@ -885,13 +900,13 @@ the app's masquerade unless the row says otherwise.
 | `/ip/ipsec` on the peer | IPsec IKEv2, PSK; NAT-T | `charon` with kernel-libipsec, `swanctl` (`vpn`) | container | `charon` aborts: netlink refused, no kernel-ipsec backend loads | established, `TUNNEL-in-UDP`; ping over `ipsec0` (finding 4) |
 | `/interface/vxlan` on the host | VXLAN, UDP 4789 | `ip link` (core) | either | refused | ping over it |
 | `/interface/vxlan` on the peer | VXLAN, UDP 4789 | `ip link` (core) | either | — | through the masquerade: no replies. With an accept rule and stale conntrack removed: ping over it (finding 5) |
-| `/interface/wireguard` on the peer | WireGuard | kernel: `ip link add type wireguard`; user space: `wireguard-go` (**not in the image**) | container | refused | kernel: `Unknown device type`. `wireguard-go`: handshake and ping (*exploratory*) |
+| `/interface/wireguard` on the peer | WireGuard | kernel: `ip link add type wireguard`; user space: `wireguard-go` (**not in the image**) | container, **past** the masquerade (the accept rule of finding 5 was in place) | kernel: refused. `wireguard-go`: fails setting the MTU (*exploratory*) | kernel: `Unknown device type`. `wireguard-go`: handshake and ping (*exploratory*) |
 | `/zerotier` | ZeroTier | `zerotier-one` (`vpn`) | — | not tried | the daemon came `ONLINE` and made its tap; no RouterOS network tried (*exploratory*) |
 | `/interface/gre`, `eoip`, `ipip`, `6to4` | GRE, EoIP, IPIP, 6to4 | `ip link` (core) | — | refused | `Unknown device type` (gre, gretap, ipip, sit, ip6tnl, vti) |
 | `/interface/vlan` toward the container | 802.1Q | `ip link` (core) | — | refused | `Unknown device type` |
-| `/interface/l2tp-ether` | L2TPv3 | `ip l2tp` (core) | — | refused | `Error talking to the kernel` |
+| `/interface/l2tp-ether` | L2TPv3 | `ip l2tp` (core) | — | `ip l2tp show` (a read): `Error talking to the kernel` | the same |
 | `/interface/sstp-*`, `l2tp-*`, `pppoe-*`, `pptp-*` | PPP sessions | none: no `pppd` in the image | — | no `/dev/ppp`; `mknod` refused | the same (finding 6) |
-| (the container's own netns) | nftables, tc | `nft` (`routing`), `tc` (core) | — | refused | `nft` table, chain and rule added; `tc` has only `pfifo` (finding 7) |
+| (the container's own netns) | nftables, tc | `nft` (`routing`), `tc` (core) | — | refused | `nft` table, chain and rule added; of the root qdiscs tried, only `pfifo` (finding 7) |
 
 ### Findings (tier A)
 
@@ -900,18 +915,21 @@ the app's masquerade unless the row says otherwise.
    (both directions), IPsec and VXLAN (to both routers) carried traffic.
    As `node`, every link, tun, xfrm, `nft` and `tc` change was refused.
    The exception was OpenVPN on a tun root made for `node` (finding 3).
-2. **The kernel decides which tunnels exist, and leaves TUN.** As root, only
-   `vxlan`, `bridge`, `xfrm`, `tun` and `tap` links could be made. GRE and
-   GRETAP, IPIP, 6to4 (`sit`), `ip6tnl`, VTI, kernel WireGuard, VLAN,
-   macvlan, ipvlan, dummy, bond, geneve and L2TPv3 could not, and
-   `/proc/modules` lists no module for them (*exploratory* block 1). The
+2. **The kernel decides which tunnels exist, and leaves TUN.** Of the link
+   types tried as root, `vxlan`, `bridge`, `xfrm`, `tun` and `tap` could be
+   made (`veth` too, in phase 1). GRE and GRETAP, IPIP, 6to4 (`sit`),
+   `ip6tnl`, VTI, kernel WireGuard, VLAN, macvlan, ipvlan, dummy, bond and
+   geneve could not, the kernel doesn't answer the L2TP netlink family,
+   and `/proc/modules` lists no module for any of them (*exploratory*
+   block 1). The
    kernel has the ESP algorithms (`/proc/crypto`), but no `esp4` module is
    loaded, and an ESP state is refused with `Protocol not supported`: no
    kernel IPsec. What works runs its
    data plane in user space over `/dev/net/tun`, which every container has
    with mode 666 (phase 1): OpenVPN, strongSwan's kernel-libipsec,
-   `wireguard-go` and ZeroTier. VXLAN is the one kernel tunnel. EoIP has no
-   Linux driver anywhere.
+   `wireguard-go` and ZeroTier. VXLAN is the one kernel tunnel that worked.
+   EoIP wasn't tried; the protocol map notes there is no in-kernel Linux
+   driver for it.
 3. **Root once, `node` runs: a persistent tun.** Root made
    `ip tuntap add … mode tun user node` with an address and brought it up.
    `node`'s `openvpn` attached to it with `dev <name>` and
@@ -956,23 +974,26 @@ the app's masquerade unless the row says otherwise.
      host's address.
    - Between the container and the host itself nothing is NATed: VXLAN,
      and OpenVPN with RouterOS as the client, worked directly.
-6. **No PPP tunnels from the app.** The host's kernel has `ppp_generic`,
+6. **No kernel PPP in the app.** The host's kernel has `ppp_generic`,
    `pppoe` and `pppox`, and registers char device 108. But the
    unprivileged app has no `/dev/ppp`, and root's `mknod` is refused, so
-   SSTP, L2TP, PPPoE sessions and PPTP can't run there, whatever the
-   client. A privileged plain container had `/dev/ppp`, and root could open
+   clients built on kernel PPP (`pppd` and what starts it: `sstpc`,
+   `xl2tpd`, `pppoe`, `pptp`) can't run there. A client that does PPP in
+   user space over a tun would not need `/dev/ppp`; none is in the image
+   and none was tried. A privileged plain container had `/dev/ppp`, and root could open
    it (*exploratory* block 7). Phase 1 saw none on an earlier boot, and
    what makes it appear wasn't established. Making the app privileged
    means new YAML (a volume wipe), so the catalog's answer stands: PPP
    peers belong to the `labs` Linux guest.
 7. **`nft` yes, `tc` shaping no.** Root added and removed an `nft` table,
-   chain and rule in the container's own namespace (`CAP_NET_ADMIN`). `tc`
-   found only `pfifo`. `htb`, `prio`, `sfq`, `fq_codel`, `tbf`, `netem` and
-   `cake` are not in the kernel (`Specified qdisc not found`). `ingress`
-   and `clsact` failed with `duplicate parent ID` instead, a different
-   error, not looked into. So link emulation (delay, loss, rate) inside
-   the container isn't available. RouterOS's own queues would have to do
-   it.
+   chain and rule in the container's own namespace (`CAP_NET_ADMIN`). Of
+   the root qdiscs tried on the container's interface, only `pfifo` was
+   accepted; `htb`, `prio`, `sfq`, `fq_codel`, `tbf`, `netem` and `cake`
+   got `Specified qdisc not found`. (Devices made by a daemon showed
+   `pfifo_fast`, so that one exists too.) So delay, loss and rate
+   emulation with those qdiscs isn't available inside the container.
+   Ingress and `clsact` qdiscs, filters and policing weren't measured.
+   RouterOS's own queues are the other place to do it.
 8. **Smaller things met on the way** (7.25.3):
    - RouterOS's OpenVPN server rejects a client without `cipher`
      (`unknown cipher alg or key size`), even with `data-ciphers` set

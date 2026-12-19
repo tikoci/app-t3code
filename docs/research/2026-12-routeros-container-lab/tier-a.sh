@@ -22,19 +22,23 @@
 # if the peer already has an OpenVPN server on 1194 or an IPsec peer for the
 # host's link address, if either router already uses VXLAN 42 or 43, if the
 # peer already has an address in 10.77.77.0/24, or if the container already
-# has links named l7<sid>*, an ipsec0, or a charon or openvpn running.
+# has links named l7<sid>*, an ipsec0, a charon or openvpn running, or the
+# nft table, xfrm policy or root qdisc the run would make.
 #
 # Clean-up follows tier-r.sh: `run` journals every RouterOS item before it
 # adds it, by a name or comment that carries the run's tag (teardown removes
 # exactly the items with that value and checks none is left); every
 # directory it makes in the container (published with the tag in .owner,
-# removed only if it matches); every link (named l7<sid>..., alias
-# lab7-<tag>); the OpenVPN server; and the private secrets directory on
-# this machine ($SD/*.sec). Secrets (the OpenVPN password, the IPsec PSK)
+# removed only if it matches, after the processes launched from it, matched
+# by their exact recorded argv, are stopped); the kernel objects the helper
+# makes (links named l7<sid>... with alias lab7-<tag>, an nft table with the
+# run's comment, an xfrm policy and a root qdisc keyed on <sid>: one net-rm
+# entry, journalled before the first is made); the OpenVPN server; and the
+# private secrets directory on this machine ($SD/*.sec). Secrets (the OpenVPN password, the IPsec PSK)
 # reach a router as an uploaded .rsc that is imported and deleted, and the
 # container as uploads into a 0700 directory of node's. Container calls
 # whose reply was lost are waited out (75 s) before teardown starts; every
-# background process in the container runs under `timeout` (at most 50 s).
+# background process in the container runs under `timeout -k 5` (at most 50 s).
 # Teardown keeps what it could not undo in $STATE and fails; `teardown`
 # replays it. Not undone: the conntrack entries the run removed and the
 # host's and peer's log lines.
@@ -179,9 +183,9 @@ undo() {
 	ctrovs) # rest: <tag> <dir>: the OpenVPN server (root)
 		helper || return 1
 		ctr root ovsrv-stop $3 ;;
-	ctrlinks) # rest: <tag> <sid>: links l7<sid>* with alias lab7-<tag> (root)
+	ctrnet) # rest: <tag> <sid>: the run's links, nft table, xfrm policy, qdisc (root)
 		helper || return 1
-		ctr root links-rm $3 ;;
+		ctr root net-rm $3 ;;
 	localrm) # rest: <dir>: a private directory on this machine (secrets)
 		case "$3" in "$SD"/*.sec) rm -rf -- "$3" ;; *) echo "not a secrets directory of this probe: $3"; false ;; esac ;;
 	ctrrm) # rest: <user> <tag> <path>...
@@ -365,8 +369,10 @@ for r in "$H" "$P"; do none "$r" /interface/vxlan '(.vni=="42" or .vni=="43")'; 
 none "$P" /ip/address '(.address | startswith("10.77.77."))'
 
 upload_ctr "$STATE" || die "tier-a-ctr.sh: upload or check failed"
-jr "$H ctrlinks $tag $sid"
 ctr root clean "$sid" || die "the container's tunnels must be this run's alone"
+# journalled only now: net-rm would otherwise remove an object that clean
+# found already there (a qdisc handle or xfrm mark can collide)
+jr "$H ctrnet $tag $sid"
 ctr info
 ctr root info
 
@@ -406,7 +412,7 @@ say "OpenVPN as node, on a tun root made for node (root runs once, node runs the
 ctr root tun-make "$tag" "$sid" 10.44.0.50/24 || die "tun-make failed"
 jr "$H ctrrm node $tag /tmp/lab7oc-t-$tag"
 ctr ovpn-client "$tag" "$SECD" "/tmp/lab7oc-t-$tag" "$P_IP" 10.44.0.1 "l7${sid}t"
-ctr root links-rm "$tag" "$sid"
+ctr root net-rm "$tag" "$sid"
 printf '%s> /log/print where topics~"ovpn"\n' "$P"
 centrs retrieve --quickchr "$P" /log --format json </dev/null 2>&1 |
 	jq -r --arg t "$tag" '.data[]? | select((.topics | test("ovpn")) and (.message | test("lab7-" + $t))) | .message' | tail -8
@@ -463,7 +469,8 @@ get "$P" /interface/vxlan/fdb "select(.interface==\"lab7vx-$tag\") | {\"remote-i
 add "$H" /ip/firewall/nat comment "chain=srcnat action=accept src-address=$C_IP dst-address=$P_IP place-before=0 comment=lab7-$tag"
 # the masquerade's conntrack entries outlive the rule change: VXLAN keeps
 # each inner flow on one source port, so they never go idle long enough
-ros "$H" "/ip/firewall/connection/remove [find where protocol=udp and dst-port=4789 and src-address~\"^$C_IP\" and dst-address~\"^$P_IP\"]"
+# (src-address and dst-address hold no port here: exact comparisons)
+ros "$H" "/ip/firewall/connection/remove [find where protocol=udp and src-address=$C_IP and dst-address=$P_IP and dst-port=4789]"
 ctr root vxlan "$tag" "$sid" p 43 "$P_IP" 10.43.0.2/30 10.43.0.1
 get "$P" /interface/vxlan/fdb "select(.interface==\"lab7vx-$tag\") | {\"remote-ip\", \"mac-address\"}"
 get "$H" /ip/firewall/nat "select(.comment==\"lab7-$tag\") | {action, packets, bytes}"
