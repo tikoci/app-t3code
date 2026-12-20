@@ -828,14 +828,18 @@ are willing to trust to root**, as for tier R: root in the container runs
   and password, for at most 50 s
 - the host has a `srcnat action=accept` rule above the app's masquerade, for
   traffic from the container to the peer
-- the host loses its conntrack entries for that VXLAN flow (UDP 4789)
+- the host loses its conntrack entries for that VXLAN flow (UDP 4789).
+  The removal isn't immediate: the probe counts them until none is left
+  (1 s in the transcript) before the second attempt, and calls the
+  comparison inconclusive if they don't go
 
 The probe stops before it changes anything if the peer already has an
 OpenVPN server on 1194, an IPsec peer for the host's link address or an
 address in `10.77.77.0/24`, if either router already uses VXLAN 42 or 43, or
 if the container already has one of the run's link names, an `ipsec0`, a
-`charon` or `openvpn` running, or the `nft` table, `xfrm` policy or root
-qdisc the run would make.
+`charon` or `openvpn` running, or the `nft` table, `xfrm` policy or ESP
+state or root qdisc the run would make. It also stops if it can't read one
+of those lists: a failed read is never taken as "none there".
 
 Clean-up follows tier R's journal. Every RouterOS item is journalled before
 it is added, by a name or comment that carries the run's tag, and so is
@@ -850,11 +854,14 @@ New in tier A:
     before its alias), since `clean` found none at the start.
   - an `nft` table made with `create` (which refuses an existing one) and
     the comment `lab7-<tag>`, removed only with that comment
-  - an `xfrm` policy and a root qdisc, keyed by a mark and a handle derived
-    from the same digits; the qdisc is added, never replaced
+  - an `xfrm` policy, an ESP state and a root qdisc, keyed by a mark, an
+    SPI and a handle derived from the same digits; the qdisc is added,
+    never replaced. 7.25.3 refuses the ESP state; on a kernel that takes
+    it, `net-rm` covers an interrupt before the step's own delete.
 
   Devices a daemon makes (`tun0`, `ipsec0`) go with the daemon. `net-rm`
-  checks afterwards that nothing of the run is left.
+  checks afterwards that nothing of the run is left. If a list can't be
+  read, before or after, it fails, and the journal keeps the entry.
 - **Processes.** Every process a step starts in the background runs under
   `timeout -k 5`, at most 50 s, so it can't outlive a lost reply by more
   than the 75 s teardown already waits. At launch the helper records each
@@ -872,8 +879,11 @@ New in tier A:
   OpenVPN client sends `lab7`/`lab7`, a fixed value the container's server
   ignores.
 
-Teardown can't undo the conntrack entries it removed, or the routers' log
-lines.
+Teardown removes the accept rule first, then the conntrack entries for the
+flow again, so nothing made under the bypass stays unmasqueraded. It can't
+undo the conntrack entries the run removed, or the routers' log lines. A
+container call whose reply was lost or unreadable is a missing measurement:
+the run goes on, and after teardown it names the steps and exits 1.
 
 [`tier-a-ctr.sh`](tier-a-ctr.sh) runs in the container, each step as `node`
 and then, where root is the question, as `user=root`. The evidence:
@@ -902,7 +912,8 @@ unless the row says otherwise.
 | `/interface/vxlan` on the peer | VXLAN, UDP 4789 | `ip link` (core) | either | — | through the masquerade: no replies. With an accept rule and stale conntrack removed: ping over it (finding 5) |
 | `/interface/wireguard` on the peer | WireGuard | kernel: `ip link add type wireguard`; user space: `wireguard-go` (**not in the image**) | container, **past** the masquerade (the accept rule of finding 5 was in place) | kernel: refused. `wireguard-go`: fails setting the MTU (*exploratory*) | kernel: `Unknown device type`. `wireguard-go`: handshake and ping (*exploratory*) |
 | `/zerotier` | ZeroTier | `zerotier-one` (`vpn`) | — | not tried | the daemon came `ONLINE` and made its tap; no RouterOS network tried (*exploratory*) |
-| `/interface/gre`, `eoip`, `ipip`, `6to4` | GRE, EoIP, IPIP, 6to4 | `ip link` (core) | — | refused | `Unknown device type` (gre, gretap, ipip, sit, ip6tnl, vti) |
+| `/interface/gre`, `ipip`, `6to4` | GRE, IPIP, 6to4 | `ip link` (core) | — | refused | `Unknown device type` (gre, gretap, ipip, sit, ip6tnl, vti) |
+| `/interface/eoip` | EoIP | none: no Linux driver (protocol map) | — | not tried | not tried |
 | `/interface/vlan` toward the container | 802.1Q | `ip link` (core) | — | refused | `Unknown device type` |
 | `/interface/l2tp-ether` | L2TPv3 | `ip l2tp` (core) | — | `ip l2tp show` (a read): `Error talking to the kernel` | the same |
 | `/interface/sstp-*`, `l2tp-*`, `pppoe-*`, `pptp-*` | PPP sessions | none: no `pppd` in the image | — | no `/dev/ppp`; `mknod` refused | the same (finding 6) |
@@ -1014,9 +1025,13 @@ These are candidates for issues, not decisions:
   RouterOS, kernel WireGuard isn't available. A userspace implementation
   (`wireguard-go`, boringtun) over TUN would be the way, as root. Neither is
   in the image, and whether Debian packages one wasn't checked.
-- **`charon` has no wrapper.** A wrapper with the same preload list as
-  `swanctl`'s would make IPsec through kernel-libipsec a documented root
-  operation instead of a recipe (finding 4).
+- **`charon` has no wrapper.** A wrapper would make IPsec through
+  kernel-libipsec a documented root operation instead of a recipe
+  (finding 4). Its preload list can't be `swanctl`'s: that one holds only
+  plugins that load against `libstrongswan` alone, and `charon` also needs
+  `libcharon` and the daemon plugins (`kernel-libipsec`, `kernel-netlink`,
+  `socket-default`, `vici`). The probe's `ipsec` step has the list that
+  worked.
 - **README's *Privileges by tool* table** can now carry RouterOS results
   for tunnels: root needed, TUN-based tools only, PPP and GRE out, and the
   masquerade notes for VXLAN.

@@ -23,7 +23,8 @@
 # host's link address, if either router already uses VXLAN 42 or 43, if the
 # peer already has an address in 10.77.77.0/24, or if the container already
 # has links named l7<sid>*, an ipsec0, a charon or openvpn running, or the
-# nft table, xfrm policy or root qdisc the run would make.
+# nft table, xfrm policy or ESP state or root qdisc the run would make, or
+# if it cannot read one of those lists.
 #
 # Clean-up follows tier-r.sh: `run` journals every RouterOS item before it
 # adds it, by a name or comment that carries the run's tag (teardown removes
@@ -40,8 +41,14 @@
 # whose reply was lost are waited out (75 s) before teardown starts; every
 # background process in the container runs under `timeout -k 5` (at most 50 s).
 # Teardown keeps what it could not undo in $STATE and fails; `teardown`
-# replays it. Not undone: the conntrack entries the run removed and the
-# host's and peer's log lines.
+# replays it. Teardown also drops the host's conntrack entries for that
+# VXLAN flow once the accept rule is gone, so no flow stays unmasqueraded.
+# Not undone: the conntrack entries the run removed and the host's and
+# peer's log lines.
+#
+# A container call whose reply was lost or unreadable (ctr status 254 or
+# 255) is a missing measurement, not a result: the run goes on, but after
+# teardown it says so and exits 1.
 set -u
 H=${H:-up016}            # quickchr name of the app host
 P=${P:-peer7}            # quickchr name of the peer CHR
@@ -56,6 +63,7 @@ STATE=$SD/$H,$P.state # ",": quickchr names don't use it, so "$H," keys one host
 here=$(cd "$(dirname "$0")" && pwd)
 tag=$(date +%s)$(od -An -N2 -tu2 /dev/urandom | tr -dc 0-9)
 out=$(mktemp)
+lost="" # the container calls whose reply was lost or unreadable
 
 say() { printf '\n## %s\n' "$*"; }
 die() {
@@ -104,17 +112,20 @@ ctr() {
 	landed "$out.b64" || die "could not record the reply's fate in $SD"
 	if [ "$(jq -r .ok "$out.b64" 2>/dev/null)" != true ]; then
 		jq -r '"ERROR: " + (.error.summary // "no JSON reply")' "$out.b64" 2>/dev/null || cat "$out.b64"
+		lost="$lost $*"
 		return 255
 	fi
 	jq -r .data.ret "$out.b64" | tr -d '\r\n ' | base64 -d >"$out.txt" 2>/dev/null || {
 		cat "$out.txt"
 		echo "ERROR: the reply is not valid base64"
+		lost="$lost $*"
 		return 254
 	}
 	rc=$(sed -n '$s/^rc=\([0-9]\{1,3\}\)$/\1/p' "$out.txt")
 	if [ -z "$rc" ] || [ "$rc" -gt 255 ]; then
 		cat "$out.txt"
 		echo "ERROR: the reply has no exit status"
+		lost="$lost $*"
 		return 254
 	fi
 	sed '$d' "$out.txt"
@@ -317,7 +328,7 @@ teardown)
 	;;
 run) ;;
 *)
-	sed -n '2,42p' "$0"
+	sed -n '2,51p' "$0"
 	exit 2
 	;;
 esac
@@ -336,7 +347,8 @@ sid=$(printf '%s' "$tag" | tail -c 6)
 sec=$SD/$H,$P.$tag.sec
 jr "$H localrm $sec"
 (umask 077 && mkdir "$sec") || die "could not create $sec"
-rnd() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+# rnd <bytes>: hex; fails unless all of it arrived (no pipefail in sh)
+rnd() { h=$(od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n') && [ "${#h}" = $(($1 * 2)) ] && printf '%s' "$h"; }
 { rnd 9 >"$sec/ovpn.pw" && rnd 16 >"$sec/psk"; } || die "could not write secrets"
 
 # rsc <router> <name> <file>: journal, upload, import and delete a .rsc
@@ -466,14 +478,38 @@ add "$P" /interface/vxlan/vteps comment "interface=lab7vx-$tag remote-ip=$C_IP c
 add "$P" /ip/address comment "address=10.43.0.1/30 interface=lab7vx-$tag comment=lab7-$tag"
 ctr root vxlan "$tag" "$sid" p 43 "$P_IP" 10.43.0.2/30 10.43.0.1
 get "$P" /interface/vxlan/fdb "select(.interface==\"lab7vx-$tag\") | {\"remote-ip\", \"mac-address\"}"
-add "$H" /ip/firewall/nat comment "chain=srcnat action=accept src-address=$C_IP dst-address=$P_IP place-before=0 comment=lab7-$tag"
 # the masquerade's conntrack entries outlive the rule change: VXLAN keeps
 # each inner flow on one source port, so they never go idle long enough
 # (src-address and dst-address hold no port here: exact comparisons)
-ros "$H" "/ip/firewall/connection/remove [find where protocol=udp and src-address=$C_IP and dst-address=$P_IP and dst-port=4789]"
-ctr root vxlan "$tag" "$sid" p 43 "$P_IP" 10.43.0.2/30 10.43.0.1
-get "$P" /interface/vxlan/fdb "select(.interface==\"lab7vx-$tag\") | {\"remote-ip\", \"mac-address\"}"
-get "$H" /ip/firewall/nat "select(.comment==\"lab7-$tag\") | {action, packets, bytes}"
+ctf="protocol=udp and src-address=$C_IP and dst-address=$P_IP and dst-port=4789"
+# journalled before the rule, so teardown runs it after the rule is gone:
+# entries made under the bypass would otherwise stay unmasqueraded
+jr "$H cmd /ip/firewall/connection/remove [find where $ctf]"
+add "$H" /ip/firewall/nat comment "chain=srcnat action=accept src-address=$C_IP dst-address=$P_IP place-before=0 comment=lab7-$tag"
+ros "$H" "/ip/firewall/connection/remove [find where $ctf]"
+# the removal isn't immediate: count until none is left (at most 10 s)
+ctn() { ex "$H" ":put [:len [/ip/firewall/connection/find where $ctf]]" && ok && n=$(jq -r '.data.ret // .data' "$out" | tr -d '\r\n ') && [ "$n" = 0 ]; }
+i=0 n=""
+if ok; then
+	until ctn || [ "$i" -ge 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+fi
+if [ "$n" = 0 ]; then
+	echo "conntrack entries for the flow: 0 (after ${i} s)"
+	ctr root vxlan "$tag" "$sid" p 43 "$P_IP" 10.43.0.2/30 10.43.0.1
+	get "$P" /interface/vxlan/fdb "select(.interface==\"lab7vx-$tag\") | {\"remote-ip\", \"mac-address\"}"
+	get "$H" /ip/firewall/nat "select(.comment==\"lab7-$tag\") | {action, packets, bytes}"
+else
+	echo "INCONCLUSIVE: the flow's conntrack entries are not gone (last count: ${n:-none}); second VXLAN attempt skipped"
+	lost="$lost (conntrack reset)"
+fi
 
 teardown
-exit
+td=$?
+if [ -n "$lost" ]; then
+	printf '\nINCOMPLETE RUN: no result for:%s\n' "$lost"
+	exit 1
+fi
+exit "$td"

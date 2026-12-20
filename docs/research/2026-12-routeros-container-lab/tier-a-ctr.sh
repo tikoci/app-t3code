@@ -19,11 +19,17 @@
 #              before its alias)
 #   nft        table inet lab7<sid>, made with `create` and the comment
 #              lab7-<tag>; removed only with that comment
-#   xfrm       one policy with a selector and mark derived from <sid>
+#   xfrm       one policy with a selector and mark derived from <sid>, and
+#              one ESP state with an SPI derived from <sid> (7.25.3 refuses
+#              the state; on a kernel that takes it, the step deletes it
+#              inline and net-rm covers an interrupt)
 #   qdisc      a root qdisc on the container's interface with the handle
 #              derived from <sid> (`add`, never `replace`: an existing one
 #              makes it fail)
-# Devices a daemon makes (tun0, ipsec0) go with the daemon.
+# Devices a daemon makes (tun0, ipsec0) go with the daemon. clean and
+# net-rm read each kind as a whole list first: a list that fails is
+# "can't tell" (clean refuses, net-rm fails and stays journalled), never
+# "none there".
 #
 # Every process a step starts in the background runs under
 # `/usr/bin/timeout -k 5 <s>` (s at most 50), so nothing it starts
@@ -33,7 +39,7 @@
 # one of those lines (and, for charon, whose environment names <dir>'s
 # strongswan.conf). rm-owned stops them before it removes <dir>.
 #
-#   tier-a-ctr.sh clean <sid>  (as root: exit 1 if links l7<sid>*, ipsec0, a charon or openvpn, or the run's nft table, xfrm policy or qdisc exist)
+#   tier-a-ctr.sh clean <sid>  (as root: exit 1 if links l7<sid>*, ipsec0, a charon or openvpn, or the run's nft table, xfrm policy or ESP state, or qdisc exist, or a list can't be read)
 #   tier-a-ctr.sh info
 #   tier-a-ctr.sh links <tag> <sid> <dir>  (link types, l2tp read, xfrm, /dev/ppp mknod in a new <dir>, nft, tc)
 #   tier-a-ctr.sh secrets <tag> <dir>      (as node: a new 0700 <dir> for the host's uploads)
@@ -43,7 +49,7 @@
 #   tier-a-ctr.sh ovsrv-stop <tag> <dir>
 #   tier-a-ctr.sh ipsec <tag> <secdir> <dir> <peer-ip> <local-ip> <remote-ts> <ping-ip>
 #   tier-a-ctr.sh vxlan <tag> <sid> <sfx> <vni> <remote> <addr/len> <ping-ip>
-#   tier-a-ctr.sh net-rm <tag> <sid>  (as root: the run's links, nft table, xfrm policy and qdisc; then checks)
+#   tier-a-ctr.sh net-rm <tag> <sid>  (as root: the run's links, nft table, xfrm policy and ESP state, and qdisc; then checks)
 #   tier-a-ctr.sh rm-owned <tag> <path>...
 #   tier-a-ctr.sh b64 <any of the above>  (output base64-encoded, then a last line rc=<exit status>)
 T=${T:-/data/.local/share/t3code-tools/bin} # overridable for local fixtures; root runs with env -i
@@ -58,6 +64,8 @@ newdir() {
 		exit 3
 	fi
 	if ! { echo "$1" >"$2.new/.owner" && mv -T --update=none-fail "$2.new" "$2" && tagged "$1" "$2"; }; then
+		# <dir>.new is this call's own mkdir (gone already if the rename ran)
+		rm -rf -- "$2.new"
 		echo "could not publish $2"
 		exit 1
 	fi
@@ -186,8 +194,33 @@ wrapper_elf() {
 ids() {
 	nt=lab7$1                                     # nft table
 	xm=0x7$1                                      # xfrm policy mark
+	spi=0x7$1                                     # xfrm ESP state SPI
 	sel="src 10.99.$((1$1 % 250)).0/24 dst 10.98.0.0/24 dir out"
 	qh=$(printf '%x' $((1$1 % 65000 + 1)))        # qdisc handle (major, hex)
+}
+# Inventories for clean and net-rm. inv_links prints every link name and
+# fails if the list can't be read; the has_* checks return 0 (there),
+# 1 (not there) or 2 (the list couldn't be read). Run ids first.
+inv_links() {
+	o_=$(ip -o link show) || return 1
+	printf '%s\n' "$o_" | awk -F': ' '{print $2}' | sed 's/@.*//'
+}
+has_nft() {
+	o_=$("$T/nft" list tables inet) || return 2
+	printf '%s\n' "$o_" | grep -qxF "table inet $nt"
+}
+has_xp() {
+	o_=$(ip xfrm policy list) || return 2
+	printf '%s\n' "$o_" | grep -qE "^[[:space:]]*mark $xm/0xffffffff[[:space:]]*$"
+}
+has_xs() {
+	# iproute2 prints the SPI as 0x%08x
+	o_=$(ip xfrm state list) || return 2
+	printf '%s\n' "$o_" | grep -qE "^[[:space:]]*proto esp spi 0x0*${spi#0x}( |$)"
+}
+has_qd() {
+	o_=$(tc qdisc show dev "$IF" root) || return 2
+	printf '%s\n' "$o_" | grep -q "^qdisc [a-z_]* $qh: "
 }
 # lname <sid> <sfx>: a link name of this run (IFNAMSIZ: 15 characters)
 lname() { echo "l7$1$2"; }
@@ -225,11 +258,16 @@ b64)
 	;;
 clean)
 	bad=0
-	l=$(ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E "^(l7$2|ipsec0$)")
-	[ -z "$l" ] || {
-		echo "links already present: $l"
+	if lk=$(inv_links); then
+		l=$(printf '%s\n' "$lk" | grep -E "^(l7$2|ipsec0$)")
+		[ -z "$l" ] || {
+			echo "links already present: $l"
+			bad=1
+		}
+	else
+		echo "could not list links"
 		bad=1
-	}
+	fi
 	for c in /proc/[0-9]*/comm; do
 		case "$(cat "$c" 2>/dev/null)" in charon | openvpn | wireguard-go) ;; *) continue ;; esac
 		p=${c%/comm}
@@ -237,11 +275,15 @@ clean)
 		bad=1
 	done
 	ids "$2"
-	"$T/nft" list table inet "$nt" >/dev/null 2>&1 && echo "nft table inet $nt exists" && bad=1
-	# shellcheck disable=SC2086 # sel is a word list
-	ip xfrm policy get $sel mark "$xm" mask 0xffffffff >/dev/null 2>&1 && echo "the run's xfrm policy exists" && bad=1
-	tc qdisc show dev "$IF" root | grep -q "^qdisc [a-z_]* $qh: " && echo "a root qdisc $qh: exists" && bad=1
-	[ "$bad" = 0 ] && echo "no l7$2* link, ipsec0, charon or openvpn; no lab7$2 nft table, xfrm policy or qdisc $qh:"
+	for k in "nft:nft table inet $nt" "xp:xfrm policy with mark $xm" "xs:xfrm ESP state with SPI $spi" "qd:root qdisc $qh:"; do
+		"has_${k%%:*}"
+		case $? in
+		0) echo "${k#*:} exists"; bad=1 ;;
+		1) ;;
+		*) echo "could not tell whether a ${k#*:} exists (the list failed)"; bad=1 ;;
+		esac
+	done
+	[ "$bad" = 0 ] && echo "no l7$2* link, ipsec0, charon or openvpn; no lab7$2 nft table, xfrm policy or ESP state, or qdisc $qh:"
 	exit "$bad"
 	;;
 info)
@@ -297,7 +339,6 @@ links)
 	step "L2TPv3: does the kernel answer the l2tp netlink family? (ip l2tp show, a read)"
 	o=$(ip l2tp show tunnel 2>&1) && echo "OK    l2tp answers${o:+: $o}" || echo "FAIL  $(echo "$o" | tail -1)"
 	step "xfrm: an ESP state (kernel IPsec SA) and a policy"
-	spi=0x7$sid
 	ip xfrm state add src 172.18.0.2 dst 172.18.0.1 proto esp spi "$spi" mode tunnel \
 		enc 'cbc(aes)' 0x00112233445566778899aabbccddeeff \
 		auth 'hmac(sha256)' 0x00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 2>&1 &&
@@ -540,46 +581,86 @@ vxlan)
 	;;
 net-rm)
 	# net-rm <tag> <sid>: remove what this script made in the kernel (see the
-	# header), then check nothing of it is left
-	tag=$2 bad=0
-	ids "$3"
-	run_links() { ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E "^l7$1"; }
-	for l in $(run_links "$3"); do
-		al=$(cat "/sys/class/net/$l/ifalias" 2>/dev/null)
-		if [ "$al" = "lab7-$tag" ] || [ -z "$al" ]; then
-			ip link del "$l" && echo "deleted link $l${al:+ ($al)}" || bad=1
-		else
-			echo "link $l has the alias $al: left alone"
-		fi
-	done
-	if o=$("$T/nft" list table inet "$nt" 2>/dev/null); then
-		if printf '%s\n' "$o" | grep -qxF "	comment \"lab7-$tag\""; then
+	# header), then check nothing of it is left. A list that can't be read
+	# fails the call, so the journal keeps the entry.
+	tag=$2 sid=$3 bad=0
+	ids "$sid"
+	# run_links: the run's links (named l7<sid>..., alias lab7-<tag> or
+	# none); fails if the link list can't be read
+	run_links() {
+		lk=$(inv_links) || return 1
+		for x in $(printf '%s\n' "$lk" | grep -E "^l7$sid"); do
+			al=$(cat "/sys/class/net/$x/ifalias" 2>/dev/null)
+			if [ "$al" = "lab7-$tag" ] || [ -z "$al" ]; then echo "$x"; else echo "link $x has the alias $al: left alone" >&2; fi
+		done
+	}
+	if l=$(run_links); then
+		for x in $l; do ip link del "$x" && echo "deleted link $x" || bad=1; done
+	else
+		echo "could not list links"
+		bad=1
+	fi
+	has_nft
+	case $? in
+	0)
+		if o=$("$T/nft" list table inet "$nt") && printf '%s\n' "$o" | grep -qxF "	comment \"lab7-$tag\""; then
 			"$T/nft" delete table inet "$nt" && echo "deleted nft table inet $nt" || bad=1
-		else
+		elif [ -n "${o:-}" ]; then
 			echo "nft table inet $nt has no comment lab7-$tag: left alone"
-		fi
-	fi
+		else
+			echo "could not read nft table inet $nt"
+			bad=1
+		fi ;;
+	1) ;;
+	*) echo "could not list nft tables"; bad=1 ;;
+	esac
+	has_xp
 	# shellcheck disable=SC2086 # sel is a word list
-	if ip xfrm policy get $sel mark "$xm" mask 0xffffffff >/dev/null 2>&1; then
-		ip xfrm policy del $sel mark "$xm" mask 0xffffffff && echo "deleted the xfrm policy (mark $xm)" || bad=1
+	case $? in
+	0) ip xfrm policy del $sel mark "$xm" mask 0xffffffff && echo "deleted the xfrm policy (mark $xm)" || bad=1 ;;
+	1) ;;
+	*) echo "could not list xfrm policies"; bad=1 ;;
+	esac
+	has_xs
+	case $? in
+	0) ip xfrm state del src 172.18.0.2 dst 172.18.0.1 proto esp spi "$spi" && echo "deleted the ESP state (SPI $spi)" || bad=1 ;;
+	1) ;;
+	*) echo "could not list xfrm states"; bad=1 ;;
+	esac
+	has_qd
+	case $? in
+	0) tc qdisc del dev "$IF" root handle "$qh:" && echo "deleted root qdisc $qh:" || bad=1 ;;
+	1) ;;
+	*) echo "could not list root qdiscs"; bad=1 ;;
+	esac
+	# check: each list read again, and nothing of the run in it
+	if l=$(run_links 2>/dev/null); then
+		[ -z "$l" ] || { echo "left: links $l"; bad=1; }
+	else
+		echo "could not list links to check"
+		bad=1
 	fi
-	if tc qdisc show dev "$IF" root | grep -q "^qdisc [a-z_]* $qh: "; then
-		tc qdisc del dev "$IF" root handle "$qh:" && echo "deleted root qdisc $qh:" || bad=1
-	fi
-	# check
-	l=$(for x in $(run_links "$3"); do [ "$(cat "/sys/class/net/$x/ifalias" 2>/dev/null)" = "lab7-$tag" ] && echo "$x"; done)
-	[ -z "$l" ] || { echo "left: links $l"; bad=1; }
-	"$T/nft" list table inet "$nt" 2>/dev/null | grep -qxF "	comment \"lab7-$tag\"" && { echo "left: nft table $nt"; bad=1; }
-	# shellcheck disable=SC2086
-	ip xfrm policy get $sel mark "$xm" mask 0xffffffff >/dev/null 2>&1 && { echo "left: xfrm policy"; bad=1; }
-	tc qdisc show dev "$IF" root | grep -q "^qdisc [a-z_]* $qh: " && { echo "left: qdisc $qh:"; bad=1; }
+	has_nft
+	case $? in
+	0) "$T/nft" list table inet "$nt" 2>/dev/null | grep -qxF "	comment \"lab7-$tag\"" && { echo "left: nft table $nt"; bad=1; } ;;
+	1) ;;
+	*) echo "could not list nft tables to check"; bad=1 ;;
+	esac
+	for k in "xp:xfrm policy" "xs:ESP state" "qd:qdisc $qh:"; do
+		"has_${k%%:*}"
+		case $? in
+		0) echo "left: ${k#*:}"; bad=1 ;;
+		1) ;;
+		*) echo "could not list to check: ${k#*:}"; bad=1 ;;
+		esac
+	done
 	[ "$bad" = 0 ] && echo "nothing of this run left in the kernel"
 	exit "$bad"
 	;;
 rm-owned)
 	# rm-owned <tag> <path>...: a directory goes if its .owner is <tag> (or
 	# it is empty and its name carries <tag>); a staging <path>.new of this
-	# run too. Anything else, symlinks included, is left alone. Exit 1 if a
+	# run too, and the staged upload /tmp/tier-a-up-<tag>.sh. Anything else, symlinks included, is left alone. Exit 1 if a
 	# removal fails or a step for the path still runs.
 	tag=$2
 	shift 2
@@ -597,6 +678,10 @@ rm-owned)
 				rm_tagged "$g" && echo "removed $g" || exit 1
 			elif empty_tagname "$tag" "$g"; then
 				rmdir "$g" && echo "removed $g (empty)" || exit 1
+			elif [ "$g" = "/tmp/tier-a-up-$tag.sh" ] && [ -f "$g" ] && [ ! -L "$g" ]; then
+				# tier-a.sh's staged upload (a file, named with the tag); the
+				# upload step removes it, unless interrupted
+				rm -f -- "$g" && [ ! -e "$g" ] && echo "removed $g" || exit 1
 			else
 				echo "not this run's ($tag): left alone: $g"
 			fi
@@ -604,7 +689,7 @@ rm-owned)
 	done
 	;;
 *)
-	sed -n '2,32p' "$0"
+	sed -n '2,54p' "$0"
 	exit 2
 	;;
 esac
