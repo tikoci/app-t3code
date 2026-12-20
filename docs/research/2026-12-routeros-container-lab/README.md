@@ -1071,6 +1071,9 @@ These are candidates for issues, not decisions:
   survives a container restart; whether the VXLAN accept rule stays above
   the app's dynamic masquerade across a re-enable; IPv6 tunnels; and
   throughput (the peer has no license).
-- **Next:** feed the map into README's *Privileges by tool* table, which
-  today records Docker results only, and the general findings into the
-  routeros-skills `routeros-container` skill.
+- **The map is in the README** (2026-12-19): a RouterOS column in
+  *Privileges by tool* and a *Tools ↔ RouterOS map* by RouterOS feature,
+  both drawn from the tiers above, and the groups' `privileges` text in
+  `lib/tool-catalog.ts`.
+- **Next:** the general findings into the routeros-skills
+  `routeros-container` skill.
