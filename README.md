@@ -672,7 +672,12 @@ none either way ([measurements](https://github.com/tikoci/app-t3code/issues/7#is
 So for the `node` app process, privileged mode alone is not expected to
 grant any capability in the table above. It also turned unprivileged ICMP
 sockets off (`ping_group_range` went from `65534 65534` to `1 0`). The
-T3 image as `node`, `devices=` passthrough and real hardware remain open in
+unprivileged T3 image on a 7.25.3 CHR matched: `/container/shell` with
+`user=root` has every capability in the table above, and `node` has none. `/dev/net/tun` is there in every container, `/dev/kvm` only
+where the host exposes virtualization (root only), and the app has no
+`/dev/ppp`. `devices=` passes PCI or SCSI hardware through, not device
+nodes. Results per tool are in [Privileges by tool](#privileges-by-tool);
+arm64 and real hardware remain open in
 [#7](https://github.com/tikoci/app-t3code/issues/7).
 
 #### Privileges by tool
@@ -680,50 +685,106 @@ T3 image as `node`, `devices=` passthrough and real hardware remain open in
 The app runs as `node` (UID 1000) with no capabilities. "None" means the
 operation works that way. Other entries name what it needs: a host or
 namespace setting (such as `net.ipv4.ping_group_range` for `ping`), a
-capability, a device, or root. Most of those mean a privileged container.
-Whether RouterOS can provide any of them is
-[#7](https://github.com/tikoci/app-t3code/issues/7). **Tested** means
-run here as `node` with `CapEff 0` under Docker (habitat C): *works* or
-*refused* (with a permission error). *Expected* means not demonstrated.
+capability, a device, or root.
 
-| Where | Tool / operation | Needs | Tested |
-|---|---|---|---|
-| core | `dig`, `whois`, SNMP, RADIUS (`radclient`) and MQTT clients, `curl`, `ssh`, `centrs` | None | expected |
-| core | `nc`, `socat`, `iperf3` | None on ports ≥1024; `CAP_NET_BIND_SERVICE` below that where the namespace restricts it | expected |
-| core | `ip`, `ethtool` | None to query; `CAP_NET_ADMIN` to change anything | expected |
-| core | `traceroute` (UDP, default) | None | expected |
-| core | `traceroute -T`/`-I` | `CAP_NET_RAW` | refused |
-| core | `ping` | ICMP echo sockets allowed by `net.ipv4.ping_group_range` (Docker allows all groups); otherwise `CAP_NET_RAW`. The image's `ping` has no file capability | works under Docker |
-| core | `mtr` | Its helper `mtr-packet` has a `cap_net_raw` file capability: `CAP_NET_RAW` must be in the container's bounding set | works under Docker |
-| core | `radsniff` (from `freeradius-utils`) | None for files; `CAP_NET_RAW` to capture | refused |
-| `capture` | `tshark -r`, `tcpdump -r`, `capinfos`, `editcap`, `mergecap`, `text2pcap`, `nfdump`, `dumpcap -D` | None | works |
-| `capture` | `nfcapd` on a port ≥1024 | None | works (NetFlow v5) |
-| `capture` | `tcpdump -i`, `dumpcap -i`, `tshark -i` | `CAP_NET_RAW` | refused |
-| `vpn` | `wg genkey`/`pubkey`, `pki` keys/CA/certificates, `openvpn --genkey`, `ike-scan --sport=0` | None | works |
-| `vpn` | `swanctl` | A running charon's VICI socket | no charon (reported, not refused) |
-| `vpn` | WireGuard interface (`ip link add … type wireguard`, `wg set`) | `CAP_NET_ADMIN` and the kernel module (no `/dev/net/tun`) | expected |
-| `vpn` | `wg-quick up` | **Root**: it re-runs itself with `sudo`, which the image lacks | fails as `node` (`sudo: not found`) |
-| `vpn` | OpenVPN tunnel | `CAP_NET_ADMIN` and `/dev/net/tun` | expected |
-| `vpn` | charon (IKE daemon) | **Root**; shipped but not wired or proven | expected |
-| `vpn` | `ike-scan` default source port 500 | `CAP_NET_BIND_SERVICE` where ports below 1024 are restricted | expected |
-| `vpn` | `zerotier-idtool generate`/`validate`/`getpublic`, ZeroTier version queries | None | works |
-| `vpn` | `zerotier-cli` operations | A running daemon and its authorization token | no daemon (reported, not refused) |
-| `vpn` | `zerotier-one` tunnel | Root, `CAP_NET_ADMIN` and `/dev/net/tun`; see [ZeroTier's container guide](https://docs.zerotier.com/docker/) | expected |
-| `routing` | `bird -p`, BGP on ports ≥1024, `birdc` on its socket | None | works (eBGP prefix exchange) |
-| `routing` | BGP on port 179 | `CAP_NET_BIND_SERVICE` where ports below 1024 are restricted (Docker sets `ip_unprivileged_port_start=0`) | expected |
-| `routing` | BIRD OSPF; kernel route sync | `CAP_NET_RAW`; `CAP_NET_ADMIN` | expected |
-| `routing` | `nmap -sT`, NSE script data | None | works |
-| `routing` | `nmap -sS` and other raw scans, raw NSE scripts | `CAP_NET_RAW` | refused (`-sS`) |
-| `routing` | `arping`, `arp-scan` on an interface | `CAP_NET_RAW` | refused |
-| `routing` | `arp-scan --readpktfromfile` (decode a capture, with vendor names) | None | works |
-| `routing` | `rdisc6`, `ndisc6` | `CAP_NET_RAW` | expected |
-| `routing` | `nft` (even `nft -c`), `conntrack -L` | `CAP_NET_ADMIN` and netfilter netlink | refused |
-| `labs` | quickchr / QEMU with TCG and user networking, `qemu-img` | None | works (CHR 7.25.1 x86 and arm64 guests booted from the payload on amd64; ARM64 firmware discovery shipped in [quickchr 0.5.6](https://github.com/tikoci/quickchr/releases/tag/v0.5.6)) |
-| `labs` | KVM acceleration | `/dev/kvm` readable and writable by `node`, and host support | fails without the device under Docker ("Could not access KVM kernel module"); untested with one |
-| `labs` | TAP networking | `CAP_NET_ADMIN` and `/dev/net/tun` (or a TAP pre-created for `node`) | fails without the device under Docker (`could not open /dev/net/tun`); untested with one |
-| core | T3's built-in browser sandbox | User namespaces, if the host allows them | expected |
-| providers | Provider CLIs in the home (`claude`, `codex`, …) | None | expected |
-| `dev` | everything | None | works |
+Two columns hold results. **Docker** means run as `node` with `CapEff 0`
+under Docker (habitat C). **RouterOS** means the `/app` install on a 7.25.3
+x86 CHR (`0.1.16-app.253`, unprivileged, no `devices=`), against the host
+and a second router beyond it
+([lab results](docs/research/2026-12-routeros-container-lab/README.md),
+[#7](https://github.com/tikoci/app-t3code/issues/7)). Root in that
+container (`/container/shell app-t3code user=root cmd=…`) has every
+capability, so a RouterOS cell says `node` when the app user is enough,
+root when it takes root, or why neither works. *Expected* means not
+demonstrated; *not tried* means not run there.
+
+| Where | Tool / operation | Needs | Docker | RouterOS 7.25.3 |
+|---|---|---|---|---|
+| core | `dig`, `whois`, SNMP, RADIUS (`radtest`, `radclient`) and MQTT clients, `curl`, `ssh`, `centrs` | None | expected | `node`: `dig`, SNMP get/walk, `radtest`/`radclient`, `mosquitto_pub`/`_sub`, `curl`, centrs API, REST, MAC-Telnet and btest. centrs SSH uses keys only (not tried with one) |
+| core | `nc`, `socat`, `iperf3` | None on ports ≥1024; `CAP_NET_BIND_SERVICE` below that where the namespace restricts it | expected | `node` on ports ≥1024 (`socat` syslog listener). Below 1024, root: RouterOS keeps `ip_unprivileged_port_start` at 1024 |
+| core | `ip`, `ethtool` | None to query; `CAP_NET_ADMIN` to change anything | expected | changes as root. Only some link types exist (see below) |
+| core | `ip link add … type vxlan` | `CAP_NET_ADMIN` | expected | root: VXLAN to the host and, with a NAT accept rule, to a router beyond it |
+| core | `tc` | `CAP_NET_ADMIN` | expected | root, but only `pfifo` exists: no `netem`, `tbf`, `htb` or `fq_codel` |
+| core | `python3` raw frames (LLDP, PPPoE PADI) | `CAP_NET_RAW` (`AF_PACKET`) | expected | root. An MNDP announcement is UDP, so `node` can send it |
+| core | `traceroute` (UDP, default) | None | expected | not tried |
+| core | `traceroute -T`/`-I` | `CAP_NET_RAW` | refused | root |
+| core | `ping` | ICMP echo sockets allowed by `net.ipv4.ping_group_range` (Docker allows all groups); otherwise `CAP_NET_RAW`. The image's `ping` has no file capability | works under Docker | root. `node` is refused: gid 1000 is outside RouterOS's `65534 65534` |
+| core | `mtr` | Its helper `mtr-packet` has a `cap_net_raw` file capability: `CAP_NET_RAW` must be in the container's bounding set | works under Docker | `node` |
+| core | `radsniff` (from `freeradius-utils`) | None for files; `CAP_NET_RAW` to capture | refused | not tried |
+| `capture` | `tshark -r`, `tcpdump -r`, `capinfos`, `editcap`, `mergecap`, `text2pcap`, `nfdump`, `dumpcap -D` | None | works | `node` (`nfdump`, `tshark -r`) |
+| `capture` | `nfcapd` on a port ≥1024 | None | works (NetFlow v5) | `node` (NetFlow v9 from `/ip/traffic-flow`) |
+| `capture` | `tshark -i udpdump` (a TZSP stream on a UDP port ≥1024) | None | expected | `node`, through the `tshark` wrapper |
+| `capture` | `tcpdump -i`, `dumpcap -i`, `tshark -i` | `CAP_NET_RAW` | refused | root |
+| `vpn` | `wg genkey`/`pubkey`, `pki` keys/CA/certificates, `openvpn --genkey`, `ike-scan --sport=0` | None | works | not re-run (offline) |
+| `vpn` | `swanctl` | A running charon's VICI socket | no charon (reported, not refused) | root, against root's charon |
+| `vpn` | WireGuard interface (`ip link add … type wireguard`, `wg set`) | `CAP_NET_ADMIN` and the kernel module (no `/dev/net/tun`) | expected | **not in the kernel** (`Unknown device type` as root). A user-space `wireguard-go` over `/dev/net/tun` worked as root; none ships |
+| `vpn` | `wg-quick up` | **Root**: it re-runs itself with `sudo`, which the image lacks | fails as `node` (`sudo: not found`) | not tried; it would need a user-space WireGuard |
+| `vpn` | OpenVPN tunnel | `CAP_NET_ADMIN` and `/dev/net/tun` | expected | root, as client and as server. `node` on a tun root made for it |
+| `vpn` | charon (IKE daemon) | **Root**; shipped without a wrapper | expected | root, with kernel-libipsec and its libraries preloaded by hand. `node`: `charon` aborts |
+| `vpn` | `ike-scan` default source port 500 | `CAP_NET_BIND_SERVICE` where ports below 1024 are restricted | expected | not tried; root by the port rule |
+| `vpn` | `zerotier-idtool generate`/`validate`/`getpublic`, ZeroTier version queries | None | works | not re-run (offline) |
+| `vpn` | `zerotier-cli` operations | A running daemon and its authorization token | no daemon (reported, not refused) | root, against root's daemon |
+| `vpn` | `zerotier-one` tunnel | Root, `CAP_NET_ADMIN` and `/dev/net/tun`; see [ZeroTier's container guide](https://docs.zerotier.com/docker/) | expected | root: `ONLINE`, and it made its tap on `join`. A network with RouterOS not tried |
+| `routing` | `bird -p`, BGP on ports ≥1024, `birdc` on its socket | None | works (eBGP prefix exchange) | `node`: sessions with the host and a router beyond it |
+| `routing` | BGP on port 179 | `CAP_NET_BIND_SERVICE` where ports below 1024 are restricted (Docker sets `ip_unprivileged_port_start=0`) | expected | listening takes root. Rarely needed: RouterOS dials any `remote.port`, and dialling the router's 179 works as `node` |
+| `routing` | BIRD OSPF; kernel route sync | `CAP_NET_RAW`; `CAP_NET_ADMIN` | expected | root: OSPF Full with the host, routes installed in the container. As `node` the interface becomes a stub |
+| `routing` | `nmap -sT`, NSE script data | None | works | not tried |
+| `routing` | `nmap -sS` and other raw scans, raw NSE scripts | `CAP_NET_RAW` | refused (`-sS`) | root (`-sS`, `broadcast-dhcp-discover`). `broadcast-pppoe-discover` fails on RouterOS's reply |
+| `routing` | `arping`, `arp-scan` on an interface | `CAP_NET_RAW` | refused | root |
+| `routing` | `arp-scan --readpktfromfile` (decode a capture, with vendor names) | None | works | not tried |
+| `routing` | `rdisc6`, `ndisc6` | `CAP_NET_RAW` | expected | root: `ndisc6` answered; `rdisc6` got no RA |
+| `routing` | `nft` (even `nft -c`), `conntrack -L` | `CAP_NET_ADMIN` and netfilter netlink | refused | root: `nft` table, chain and rule. `conntrack` not tried |
+| `labs` | quickchr / QEMU with TCG and user networking, `qemu-img` | None | works (CHR 7.25.1 x86 and arm64 guests booted from the payload on amd64; ARM64 firmware discovery shipped in [quickchr 0.5.6](https://github.com/tikoci/quickchr/releases/tag/v0.5.6)) | not tried |
+| `labs` | KVM acceleration | `/dev/kvm` readable and writable by `node`, and host support | fails without the device under Docker ("Could not access KVM kernel module"); untested with one | on a nested-KVM CHR, `/dev/kvm` is there with mode 600: root (`-accel kvm`) |
+| `labs` | TAP networking | `CAP_NET_ADMIN` and `/dev/net/tun` (or a TAP pre-created for `node`) | fails without the device under Docker (`could not open /dev/net/tun`); untested with one | root can make a tap; QEMU on one not tried |
+| core | T3's built-in browser sandbox | User namespaces, if the host allows them | expected | `node` can make user namespaces; the browser not tried |
+| providers | Provider CLIs in the home (`claude`, `codex`, …) | None | expected | `node` (CHR acceptance in #13 and #46) |
+| `dev` | everything | None | works | not re-run |
+
+What differs on RouterOS, in the same lab:
+
+- **Root is the lever, not privileged mode.** `/container/shell` with
+  `user=root` has every capability (like Docker's `--cap-add=ALL`, seccomp
+  still on), in an unprivileged container. `node` has none, and privileged
+  mode doesn't change either. Whether T3's agents should ever get root is
+  a design question for
+  [#71](https://github.com/tikoci/app-t3code/issues/71) and `SECURITY.md`.
+- **The kernel decides which interfaces exist.** Root can make `vxlan`,
+  `bridge`, `veth`, `xfrm`, `tun` and `tap` links. GRE and GRETAP, IPIP,
+  `sit`, `ip6tnl`, VTI, kernel WireGuard, VLAN, macvlan, ipvlan, dummy,
+  bond, geneve and L2TPv3 don't exist there, and ESP states are refused (no
+  kernel IPsec). Tunnels that work run their data plane in user space over
+  `/dev/net/tun`, which every container has with mode 666: OpenVPN,
+  strongSwan's kernel-libipsec, ZeroTier and a user-space WireGuard.
+- **No kernel PPP.** The app has no `/dev/ppp`, and root's `mknod` is
+  refused, so the PPP peers stay in the `labs` guest (below).
+- **The app's masquerade.** `/app` adds `chain=srcnat action=masquerade
+  in-interface=internal`. Flows the container opens to a router beyond the
+  host leave with the host's address, so configure that router with the
+  host's address wherever it checks the sender (User Manager's router,
+  `/radius`, a BGP or IPsec peer). Flows that router opens toward the
+  container keep the container's address. Where the container answers
+  with a new flow (btest UDP `receive`, VXLAN), add a `chain=srcnat
+  action=accept` from the container to that router above the dynamic rule;
+  VXLAN also needs its stale conntrack entries removed. Traffic between
+  the container and the host isn't NATed.
+- **Layer 2 is the host's app bridge.** ARP, ND, LLDP/CDP/MNDP, DHCP,
+  PPPoE discovery and OSPF hellos reach only the host. Routing (OSPF, BGP)
+  still reaches past it.
+- **Root once, then `node`.** Two patterns worked. Root can `setcap` a copy
+  of a tool on the root filesystem (not `/data`, which is `nosuid`), which
+  `node` then runs with raw sockets: `ping`, `tcpdump`, `arp-scan`,
+  `ndisc6`. Tools that need payload libraries (`arping`, `nmap`, `bird`,
+  `dumpcap`, `tshark`) don't work that way, because the loader ignores
+  `LD_LIBRARY_PATH` for them. Root can also make a tun owned by `node`
+  (`ip tuntap add … user node`), which `node`'s `openvpn` uses with
+  `dev <tun>` and `ifconfig-noexec`. Whether either survives `/app/update`
+  is untested.
+- **Root running payload tools trusts `node`.** `/data` belongs to `node`,
+  so root running a tool from a payload runs whatever `node` (or an agent
+  working as `node`) left there.
+
+The tools ↔ RouterOS map below lists the same results by RouterOS feature.
 
 Tools changed or moved because of privileges, not size:
 
@@ -734,15 +795,75 @@ Tools changed or moved because of privileges, not size:
   with its own package manager (as root, in the guest). `pppd` needs root and reads `/etc/ppp/options`
   before its arguments. `xl2tpd` and `sstpc` start `/usr/sbin/pppd` by a
   compiled-in path. `lldpd` needs root and a `_lldpd` user for privilege
-  separation (`no _lldpd user for privilege separation`).
+  separation (`no _lldpd user for privilege separation`). On RouterOS the
+  app also has no `/dev/ppp`.
 - **Shipped, but needs root**: `wg-quick` and charon. As `node`, use `wg`
-  with `ip link` for WireGuard, and `pki` for IKEv2 certificates.
+  with `ip link` for WireGuard where the kernel has it (RouterOS's doesn't),
+  and `pki` for IKEv2 certificates. charon has no wrapper: on RouterOS it
+  ran as root only with `libstrongswan`, `libcharon` and its daemon plugins
+  preloaded (the `ipsec` step of the lab's
+  [`tier-a-ctr.sh`](docs/research/2026-12-routeros-container-lab/tier-a-ctr.sh)).
 - **Unprivileged defaults in tests and docs**: `ike-scan --sport=0`, BIRD
   BGP on ports ≥1024, `nmap -sT`, NetFlow collection on ports ≥1024.
 - **Readiness does not depend on privileges**: `nft` and `conntrack` open
   a netfilter netlink socket even for `--version`. If a kernel (or QEMU
   user-mode emulation) lacks it, their probe still counts the tool as
   loaded, so one missing kernel feature does not fail `routing`.
+
+#### Tools ↔ RouterOS map
+
+Which tool in this image works with which RouterOS feature, and what it
+takes when the app runs on RouterOS. Every row was run from the app
+container on a 7.25.3 x86 CHR, against the host and a second router beyond
+it (the RouterOS-side settings each test used are in the
+[lab results](docs/research/2026-12-routeros-container-lab/README.md), by
+tier: [U](docs/research/2026-12-routeros-container-lab/README.md#tier-u-user-space-protocols-7253-x86)
+user space, [R](docs/research/2026-12-routeros-container-lab/README.md#tier-r-raw-sockets-7253-x86)
+raw sockets, [A](docs/research/2026-12-routeros-container-lab/README.md#tier-a-interfaces-and-tunnels-7253-x86)
+interfaces and tunnels). "Runs as" is the least it took.
+
+| RouterOS side | Protocol | Tool (group) | Runs as | Notes |
+|---|---|---|---|---|
+| `/ip/service` | API 8728, REST, SSH | `centrs execute`, `centrs api` (core) | `node` | centrs SSH uses keys only (not tried with one) |
+| WebFig, `/ip/service` www | HTTP 80 | `curl` (core) | `node` | |
+| MAC-Telnet | UDP 20561, L2 | `centrs execute <mac> --via mac-telnet` (core) | `node` | the host only (L2) |
+| MNDP, `/ip/neighbor` | UDP 5678 broadcast | `centrs discover` (core); a `python3` announcement | `node` | finds the host; the host lists the container |
+| `/ip/neighbor` | LLDP, CDP | `tcpdump -i` to see them (`capture`); a `python3` raw frame to send LLDP (core) | root | nothing in the image sends LLDP; `lldpd` is a lab-guest tool |
+| `/snmp` | SNMP v2c, UDP 161 | `snmpwalk`, `snmpget` (core) | `node` | |
+| `/snmp` `trap-target` | SNMP trap, UDP 162 | `socat` listener, `tshark` to decode (core, `capture`) | root | RouterOS has no trap port, so the listener needs 162 |
+| `/ip/dns` | DNS, UDP 53 | `dig` (core) | `node` | |
+| `/user-manager` | RADIUS, UDP 1812 | `radtest` (core) | `node` | a router beyond the host sees the host's address |
+| `/radius/incoming` | RADIUS Disconnect, UDP 3799 | `radclient` (core) | `node` | the router checks the secret and answers; a live session and CoA not tried |
+| `/tool/bandwidth-server` | btest, TCP 2000 and UDP | `centrs btest client` (core) | `node` | TCP and UDP, both directions |
+| `/tool/bandwidth-test` | btest, TCP 2000 and UDP | `centrs btest server` (core) | `node` | TCP needs `connection-count=1` ([centrs#653](https://github.com/tikoci/centrs/issues/653)); UDP `receive` from beyond the host needs the NAT accept rule |
+| `/routing/bgp` | BGP, TCP 179 | BIRD (`routing`) | `node` | RouterOS dials BIRD on a port ≥1024 (`remote.port`), or BIRD dials the router's 179. Installing learned routes takes root, as with OSPF |
+| `/routing/ospf` | OSPFv2, IP protocol 89 | BIRD (`routing`) | root | Full with the host; learns routes from beyond it and installs them in the container |
+| `/system/logging/action` `target=remote` | syslog, UDP (any port) | `socat` (core) | `node` | no line end after each message |
+| `/ip/traffic-flow` | NetFlow v9, UDP (any port) | `nfcapd`, `nfdump` (`capture`) | `node` | |
+| `/tool/sniffer` streaming | TZSP, UDP (any port) | `tshark -i udpdump -o extcap.udpdump.port:<port> -o extcap.udpdump.payload:tzsp` (`capture`) | `node` | run through the `tshark` wrapper, which finds `udpdump`'s libraries |
+| `/iot/mqtt` (`iot` package) | MQTT, TCP 1883 | `mosquitto_pub`/`_sub` (core); broker `uvx --from amqtt amqtt` | `node` | the image has no broker |
+| `/tool/fetch` | HTTP (any port) | `python3 -m http.server` (core) | `node` | |
+| ICMP | echo, traceroute | `ping`, `traceroute -I`/`-T` (core); `mtr` (core) | root; `mtr` as `node` | |
+| ARP, IPv6 ND | ARP, ND | `arping`, `arp-scan`, `ndisc6`, `rdisc6` (`routing`) | root | the host only (L2); `rdisc6` got no RA |
+| `/ip/dhcp-server` | DHCP discover | `nmap --script broadcast-dhcp-discover` (`routing`) | root | the host's app bridge only |
+| `/interface/pppoe-server` | PPPoE discovery | a `python3` PADI (core) | root | nmap 7.95's `broadcast-pppoe-discover` fails on RouterOS's reply. Sessions need a `labs` guest |
+| any service | TCP SYN scan | `nmap -sS` (`routing`) | root | |
+| `/interface/ovpn-server/server` | OpenVPN, UDP 1194 | `openvpn` client (`vpn`) | root; `node` on a tun root made for it | RouterOS rejects a client without `cipher` |
+| `/interface/ovpn-client` | OpenVPN, TCP 1194 | `openvpn` server (`vpn`) | root | |
+| `/ip/ipsec` | IKEv2 with a PSK, NAT-T | `charon` (kernel-libipsec) and `swanctl` (`vpn`) | root | no `charon` wrapper yet; RouterOS dialling in not tried |
+| `/interface/vxlan` | VXLAN, UDP 4789 | `ip link` (core) | root | beyond the host: the NAT accept rule and a conntrack flush |
+| `/interface/wireguard` | WireGuard | `wg` for keys (`vpn`); a user-space `wireguard-go` (not shipped) | root | no kernel WireGuard; tested only with the NAT accept rule in place |
+| `/zerotier` | ZeroTier | `zerotier-one`, `zerotier-cli` (`vpn`) | root | the daemon comes online; a network with RouterOS not tried |
+| `/interface/gre`, `ipip`, `6to4`, `vlan`, `l2tp-ether` | GRE, IPIP, 6to4, 802.1Q, L2TPv3 | `ip link`, `ip l2tp` (core) | — | not in the container's kernel |
+| `/interface/eoip` | EoIP | none | — | no Linux driver; not tried |
+| `/interface/sstp-server`, `l2tp-server`, `pppoe-server`, `pptp-server` | PPP sessions | `pppd`, `sstpc`, `xl2tpd`, `pppoe` in a `labs` guest | — | no `/dev/ppp` in the app |
+| `/queue` | shaping, delay, loss | `tc` (core) | — | only `pfifo` in the container: use RouterOS queues |
+
+Not tried yet: WireGuard through the masquerade, RouterOS dialling the
+container for IPsec or WireGuard, OpenVPN TAP mode, a ZeroTier network with
+RouterOS, VRRP, RoMON (the image's centrs doesn't offer it), IPv6 OSPF and
+tunnels, arm64, and real hardware. They stay in
+[#7](https://github.com/tikoci/app-t3code/issues/7).
 
 #### ZeroTier in the vpn group
 
@@ -771,8 +892,9 @@ node identity, network memberships and `authtoken.secret`; the default
 `/var/lib/zerotier-one` is outside the persistent home. The daemon needs
 root, `CAP_NET_ADMIN` and `/dev/net/tun` to create tunnel interfaces
 ([upstream container requirements](https://docs.zerotier.com/docker/)).
-Tunnel operation on RouterOS remains unproven under
-[#7](https://github.com/tikoci/app-t3code/issues/7); readiness checks only
+On a RouterOS CHR the daemon ran as root, came `ONLINE` and made its tap on
+`join`; a network with RouterOS's own ZeroTier is untested
+([#7](https://github.com/tikoci/app-t3code/issues/7)). Readiness checks only
 exercise versions and offline identity generation.
 
 #### Group status for agents

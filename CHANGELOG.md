@@ -14,6 +14,15 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- RouterOS results in the privilege notes (#7). README's *Privileges by
+  tool* table gains a RouterOS column from the 7.25.3 CHR lab, and a new
+  *Tools ↔ RouterOS map* lists which tool works with which RouterOS
+  feature and whether it takes `node` or root. The groups' `privileges`
+  text in `t3app tools status` (and `core.privileges`) now says what
+  differs on RouterOS: no kernel WireGuard, `charon` only with a manual
+  preload, live TZSP through `tshark -i udpdump`, and root's full
+  capability set.
+
 ## 0.1.16-app.253 — 2026-12-14
 
 `sha-1bf27c0`.

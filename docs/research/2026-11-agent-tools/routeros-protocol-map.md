@@ -1,5 +1,11 @@
 # RouterOS protocol map → Linux counterparts
 
+> **Superseded by lab results (2026-12).** The tiers below were tested
+> against RouterOS peers in
+> [`2026-12-routeros-container-lab`](../2026-12-routeros-container-lab/README.md),
+> and README's *Tools ↔ RouterOS map* holds the result. This file stays as
+> the plan it was.
+
 **Review addendum (Claude, 2026-11-05).** Closes the one vector the earlier
 audit did not cover: which RouterOS protocols an agent in this container can
 *observe*, *speak as a client*, or *serve as a peer*, and which package or
