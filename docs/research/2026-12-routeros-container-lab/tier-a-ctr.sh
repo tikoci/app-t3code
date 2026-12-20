@@ -12,7 +12,8 @@
 # only if the tag matches (rm-owned).
 #
 # Kernel objects this script makes itself, and net-rm removes (tier-a.sh
-# journals it before `clean`, so teardown always runs it):
+# journals it once `clean` has found none of them, before the first is
+# made, so teardown always runs it and never removes an older object):
 #   links      named l7<sid>..., given the alias lab7-<tag> right after the
 #              add; a link named l7<sid>... with no alias is the run's too,
 #              because `clean` found none at the start (an add interrupted
@@ -603,13 +604,14 @@ net-rm)
 	has_nft
 	case $? in
 	0)
-		if o=$("$T/nft" list table inet "$nt") && printf '%s\n' "$o" | grep -qxF "	comment \"lab7-$tag\""; then
-			"$T/nft" delete table inet "$nt" && echo "deleted nft table inet $nt" || bad=1
-		elif [ -n "${o:-}" ]; then
-			echo "nft table inet $nt has no comment lab7-$tag: left alone"
-		else
+		# the table's own read must succeed too: partial output is no answer
+		if ! o=$("$T/nft" list table inet "$nt"); then
 			echo "could not read nft table inet $nt"
 			bad=1
+		elif printf '%s\n' "$o" | grep -qxF "	comment \"lab7-$tag\""; then
+			"$T/nft" delete table inet "$nt" && echo "deleted nft table inet $nt" || bad=1
+		else
+			echo "nft table inet $nt has no comment lab7-$tag: left alone"
 		fi ;;
 	1) ;;
 	*) echo "could not list nft tables"; bad=1 ;;
@@ -642,7 +644,14 @@ net-rm)
 	fi
 	has_nft
 	case $? in
-	0) "$T/nft" list table inet "$nt" 2>/dev/null | grep -qxF "	comment \"lab7-$tag\"" && { echo "left: nft table $nt"; bad=1; } ;;
+	0)
+		if ! o=$("$T/nft" list table inet "$nt" 2>/dev/null); then
+			echo "could not read nft table inet $nt to check"
+			bad=1
+		elif printf '%s\n' "$o" | grep -qxF "	comment \"lab7-$tag\""; then
+			echo "left: nft table $nt"
+			bad=1
+		fi ;;
 	1) ;;
 	*) echo "could not list nft tables to check"; bad=1 ;;
 	esac

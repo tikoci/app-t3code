@@ -879,8 +879,9 @@ New in tier A:
   OpenVPN client sends `lab7`/`lab7`, a fixed value the container's server
   ignores.
 
-Teardown removes the accept rule first, then the conntrack entries for the
-flow again, so nothing made under the bypass stays unmasqueraded. It can't
+Teardown removes the accept rule first and, only once it has checked the
+rule is gone, the conntrack entries for the flow again (one journal entry),
+so nothing made under the bypass stays unmasqueraded. It can't
 undo the conntrack entries the run removed, or the routers' log lines. A
 container call whose reply was lost or unreadable is a missing measurement:
 the run goes on, and after teardown it names the steps and exits 1.

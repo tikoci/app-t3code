@@ -33,8 +33,10 @@
 # removed only if it matches, after the processes launched from it, matched
 # by their exact recorded argv, are stopped); the kernel objects the helper
 # makes (links named l7<sid>... with alias lab7-<tag>, an nft table with the
-# run's comment, an xfrm policy and a root qdisc keyed on <sid>: one net-rm
-# entry, journalled before the first is made); the OpenVPN server; and the
+# run's comment, an xfrm policy, ESP state and root qdisc keyed on <sid>:
+# one net-rm entry, journalled once `clean` found none of them, before the
+# first is made); the NAT bypass rule and its conntrack entries (one
+# natbypass entry); the OpenVPN server; and the
 # private secrets directory on this machine ($SD/*.sec). Secrets (the OpenVPN password, the IPsec PSK)
 # reach a router as an uploaded .rsc that is imported and deleted, and the
 # container as uploads into a 0700 directory of node's. Container calls
@@ -211,8 +213,18 @@ undo() {
 			echo "$1: $n item(s) in $2 with $3=$4 left"
 			return 1
 		} ;;
-	cmd)
-		ros "$1" "$3"
+	natbypass) # rest: <comment> <conntrack filter>: the accept rule, then the flow's conntrack
+		# one entry, so the flush waits until the rule is confirmed gone: a
+		# flush while the rule stays lets traffic remake unmasqueraded entries
+		c=${3%% *} f=${3#* }
+		ros "$1" "/ip/firewall/nat/remove [find where comment=\"$c\"]"
+		ok || return 1
+		n=$(count "$1" /ip/firewall/nat ".comment==\"$c\"") || return 1
+		[ "$n" = 0 ] || {
+			echo "$1: $n NAT rule(s) with comment $c left"
+			return 1
+		}
+		ros "$1" "/ip/firewall/connection/remove [find where $f]"
 		ok ;;
 	target) # rest: <container> <drop path>: checked before the replay, re-added at the end while anything is left
 		return 0 ;;
@@ -328,7 +340,7 @@ teardown)
 	;;
 run) ;;
 *)
-	sed -n '2,51p' "$0"
+	sed -n '2,53p' "$0"
 	exit 2
 	;;
 esac
@@ -482,10 +494,15 @@ get "$P" /interface/vxlan/fdb "select(.interface==\"lab7vx-$tag\") | {\"remote-i
 # each inner flow on one source port, so they never go idle long enough
 # (src-address and dst-address hold no port here: exact comparisons)
 ctf="protocol=udp and src-address=$C_IP and dst-address=$P_IP and dst-port=4789"
-# journalled before the rule, so teardown runs it after the rule is gone:
-# entries made under the bypass would otherwise stay unmasqueraded
-jr "$H cmd /ip/firewall/connection/remove [find where $ctf]"
-add "$H" /ip/firewall/nat comment "chain=srcnat action=accept src-address=$C_IP dst-address=$P_IP place-before=0 comment=lab7-$tag"
+# one journal entry for the rule and the flow's conntrack: teardown flushes
+# only once the rule is confirmed gone, so nothing made under the bypass
+# stays unmasqueraded
+jr "$H natbypass lab7-$tag $ctf"
+nat="chain=srcnat action=accept src-address=$C_IP dst-address=$P_IP place-before=0 comment=lab7-$tag"
+printf '%s> /ip/firewall/nat/add %s\n' "$H" "$nat"
+ex "$H" "/ip/firewall/nat/add $nat"
+show
+ok || die "/ip/firewall/nat/add failed on $H"
 ros "$H" "/ip/firewall/connection/remove [find where $ctf]"
 # the removal isn't immediate: count until none is left (at most 10 s)
 ctn() { ex "$H" ":put [:len [/ip/firewall/connection/find where $ctf]]" && ok && n=$(jq -r '.data.ret // .data' "$out" | tr -d '\r\n ') && [ "$n" = 0 ]; }
