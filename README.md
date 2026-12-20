@@ -656,7 +656,7 @@ At a glance, by what the operation needs beyond installation:
 
 | Needs | Core | `capture` | `labs` | `vpn` | `routing` | `dev` |
 |---|---|---|---|---|---|---|
-| Nothing | client tools, UDP traceroute, `ip`/`ethtool` queries | capture files, `dumpcap -D`, `nfcapd` ≥1024 | TCG guests, user networking, `qemu-img` | keys, certificates, `ike-scan --sport=0` | BIRD ≥1024, `nmap -sT`, ARP decode from files | everything |
+| Nothing | client tools, UDP traceroute, `ip`/`ethtool` queries | capture files, `dumpcap -D`, `nfcapd` ≥1024, TZSP via `tshark -i udpdump` | TCG guests, user networking, `qemu-img` | keys, certificates, `ike-scan --sport=0` | BIRD ≥1024, `nmap -sT`, ARP decode from files | everything |
 | `CAP_NET_RAW` | `traceroute -T`/`-I`, `radsniff` live, `mtr` (bounding set), `ping` without `ping_group_range` | live capture | — | — | ARP/ND probes, raw scans, OSPF | — |
 | `CAP_NET_ADMIN` | `ip`/`ethtool` changes | — | TAP (with `/dev/net/tun`) | WireGuard, OpenVPN and ZeroTier tunnels (OpenVPN and ZeroTier with `/dev/net/tun`) | `nft`, `conntrack`, kernel route sync | — |
 | `CAP_NET_BIND_SERVICE` (ports <1024, where restricted) | low-port listeners | — | — | `ike-scan` source port 500 | BGP on 179 | — |
@@ -704,7 +704,7 @@ demonstrated; *not tried* means not run there.
 | core | `nc`, `socat`, `iperf3` | None on ports ≥1024; `CAP_NET_BIND_SERVICE` below that where the namespace restricts it | expected | `node` on ports ≥1024 (`socat` syslog listener). Below 1024, root: RouterOS keeps `ip_unprivileged_port_start` at 1024 |
 | core | `ip`, `ethtool` | None to query; `CAP_NET_ADMIN` to change anything | expected | changes as root. Only some link types exist (see below) |
 | core | `ip link add … type vxlan` | `CAP_NET_ADMIN` | expected | root: VXLAN to the host and, with a NAT accept rule, to a router beyond it |
-| core | `tc` | `CAP_NET_ADMIN` | expected | root, but only `pfifo` exists: no `netem`, `tbf`, `htb` or `fq_codel` |
+| core | `tc` | `CAP_NET_ADMIN` | expected | root, but of the root qdiscs tried only `pfifo` was accepted: `netem`, `tbf`, `htb`, `fq_codel` and others were not found. Ingress, filters and policing not tried |
 | core | `python3` raw frames (LLDP, PPPoE PADI) | `CAP_NET_RAW` (`AF_PACKET`) | expected | root. An MNDP announcement is UDP, so `node` can send it |
 | core | `traceroute` (UDP, default) | None | expected | not tried |
 | core | `traceroute -T`/`-I` | `CAP_NET_RAW` | refused | root |
@@ -714,7 +714,7 @@ demonstrated; *not tried* means not run there.
 | `capture` | `tshark -r`, `tcpdump -r`, `capinfos`, `editcap`, `mergecap`, `text2pcap`, `nfdump`, `dumpcap -D` | None | works | `node` (`nfdump`, `tshark -r`) |
 | `capture` | `nfcapd` on a port ≥1024 | None | works (NetFlow v5) | `node` (NetFlow v9 from `/ip/traffic-flow`) |
 | `capture` | `tshark -i udpdump` (a TZSP stream on a UDP port ≥1024) | None | expected | `node`, through the `tshark` wrapper |
-| `capture` | `tcpdump -i`, `dumpcap -i`, `tshark -i` | `CAP_NET_RAW` | refused | root |
+| `capture` | `tcpdump -i`, `dumpcap -i`, `tshark -i` | `CAP_NET_RAW` | refused | root for `tcpdump -i`, with `-Z root` (the image has no `tcpdump` user to drop to). `dumpcap -i` and `tshark -i <interface>` not tried |
 | `vpn` | `wg genkey`/`pubkey`, `pki` keys/CA/certificates, `openvpn --genkey`, `ike-scan --sport=0` | None | works | not re-run (offline) |
 | `vpn` | `swanctl` | A running charon's VICI socket | no charon (reported, not refused) | root, against root's charon |
 | `vpn` | WireGuard interface (`ip link add … type wireguard`, `wg set`) | `CAP_NET_ADMIN` and the kernel module (no `/dev/net/tun`) | expected | **not in the kernel** (`Unknown device type` as root). A user-space `wireguard-go` over `/dev/net/tun` worked as root; none ships |
@@ -745,19 +745,26 @@ What differs on RouterOS, in the same lab:
 
 - **Root is the lever, not privileged mode.** `/container/shell` with
   `user=root` has every capability (like Docker's `--cap-add=ALL`, seccomp
-  still on), in an unprivileged container. `node` has none, and privileged
-  mode doesn't change either. Whether T3's agents should ever get root is
+  still on), in the unprivileged app. `node` has none. In plain Alpine
+  containers, privileged mode changed neither (root kept every capability,
+  `nobody` got none) and turned unprivileged ICMP sockets off; the app
+  image as `node` in a privileged container is unmeasured. Whether T3's agents should ever get root is
   a design question for
   [#71](https://github.com/tikoci/app-t3code/issues/71) and `SECURITY.md`.
 - **The kernel decides which interfaces exist.** Root can make `vxlan`,
   `bridge`, `veth`, `xfrm`, `tun` and `tap` links. GRE and GRETAP, IPIP,
   `sit`, `ip6tnl`, VTI, kernel WireGuard, VLAN, macvlan, ipvlan, dummy,
   bond, geneve and L2TPv3 don't exist there, and ESP states are refused (no
-  kernel IPsec). Tunnels that work run their data plane in user space over
-  `/dev/net/tun`, which every container has with mode 666: OpenVPN,
-  strongSwan's kernel-libipsec, ZeroTier and a user-space WireGuard.
-- **No kernel PPP.** The app has no `/dev/ppp`, and root's `mknod` is
-  refused, so the PPP peers stay in the `labs` guest (below).
+  kernel IPsec). VXLAN is the one kernel tunnel that worked. The others
+  that work run their data plane in user space over `/dev/net/tun`, which
+  every container has with mode 666: OpenVPN, strongSwan's kernel-libipsec,
+  ZeroTier and a user-space WireGuard.
+- **No PPP device in the app.** The unprivileged app has no `/dev/ppp`,
+  and root's `mknod` is refused, so the PPP peers stay in the `labs` guest
+  (below). The kernel has PPP (char device 108), and root could open
+  `/dev/ppp` in a privileged plain Alpine container, but no PPP session
+  was tried, and making the app privileged means new YAML (a volume
+  wipe).
 - **The app's masquerade.** `/app` adds `chain=srcnat action=masquerade
   in-interface=internal`. Flows the container opens to a router beyond the
   host leave with the host's address, so configure that router with the
@@ -817,7 +824,7 @@ takes when the app runs on RouterOS. Every row was run from the app
 container on a 7.25.3 x86 CHR, against the host and a second router beyond
 it (the RouterOS-side settings each test used are in the
 [lab results](docs/research/2026-12-routeros-container-lab/README.md), by
-tier: [U](docs/research/2026-12-routeros-container-lab/README.md#tier-u-user-space-protocols-7253-x86)
+tier: [U](docs/research/2026-12-routeros-container-lab/README.md#tier-u-results-7253-x86-as-node)
 user space, [R](docs/research/2026-12-routeros-container-lab/README.md#tier-r-raw-sockets-7253-x86)
 raw sockets, [A](docs/research/2026-12-routeros-container-lab/README.md#tier-a-interfaces-and-tunnels-7253-x86)
 interfaces and tunnels). "Runs as" is the least it took.
@@ -828,7 +835,7 @@ interfaces and tunnels). "Runs as" is the least it took.
 | WebFig, `/ip/service` www | HTTP 80 | `curl` (core) | `node` | |
 | MAC-Telnet | UDP 20561, L2 | `centrs execute <mac> --via mac-telnet` (core) | `node` | the host only (L2) |
 | MNDP, `/ip/neighbor` | UDP 5678 broadcast | `centrs discover` (core); a `python3` announcement | `node` | finds the host; the host lists the container |
-| `/ip/neighbor` | LLDP, CDP | `tcpdump -i` to see them (`capture`); a `python3` raw frame to send LLDP (core) | root | nothing in the image sends LLDP; `lldpd` is a lab-guest tool |
+| `/ip/neighbor` | LLDP, CDP | `tcpdump -i … -Z root` to see them (`capture`); a `python3` raw frame to send LLDP (core) | root | nothing in the image sends LLDP; `lldpd` is a lab-guest tool |
 | `/snmp` | SNMP v2c, UDP 161 | `snmpwalk`, `snmpget` (core) | `node` | |
 | `/snmp` `trap-target` | SNMP trap, UDP 162 | `socat` listener, `tshark` to decode (core, `capture`) | root | RouterOS has no trap port, so the listener needs 162 |
 | `/ip/dns` | DNS, UDP 53 | `dig` (core) | `node` | |
@@ -838,11 +845,11 @@ interfaces and tunnels). "Runs as" is the least it took.
 | `/tool/bandwidth-test` | btest, TCP 2000 and UDP | `centrs btest server` (core) | `node` | TCP needs `connection-count=1` ([centrs#653](https://github.com/tikoci/centrs/issues/653)); UDP `receive` from beyond the host needs the NAT accept rule |
 | `/routing/bgp` | BGP, TCP 179 | BIRD (`routing`) | `node` | RouterOS dials BIRD on a port ≥1024 (`remote.port`), or BIRD dials the router's 179. Installing learned routes takes root, as with OSPF |
 | `/routing/ospf` | OSPFv2, IP protocol 89 | BIRD (`routing`) | root | Full with the host; learns routes from beyond it and installs them in the container |
-| `/system/logging/action` `target=remote` | syslog, UDP (any port) | `socat` (core) | `node` | no line end after each message |
-| `/ip/traffic-flow` | NetFlow v9, UDP (any port) | `nfcapd`, `nfdump` (`capture`) | `node` | |
-| `/tool/sniffer` streaming | TZSP, UDP (any port) | `tshark -i udpdump -o extcap.udpdump.port:<port> -o extcap.udpdump.payload:tzsp` (`capture`) | `node` | run through the `tshark` wrapper, which finds `udpdump`'s libraries |
+| `/system/logging/action` `target=remote` | syslog, UDP (a set port; tested 5514) | `socat` (core) | `node` | no line end after each message |
+| `/ip/traffic-flow` | NetFlow v9, UDP (a set port; tested 9995) | `nfcapd`, `nfdump` (`capture`) | `node` | |
+| `/tool/sniffer` streaming | TZSP, UDP (a set port; tested 37008) | `tshark -i udpdump -o extcap.udpdump.port:<port> -o extcap.udpdump.payload:tzsp` (`capture`) | `node` | run through the `tshark` wrapper, which finds `udpdump`'s libraries |
 | `/iot/mqtt` (`iot` package) | MQTT, TCP 1883 | `mosquitto_pub`/`_sub` (core); broker `uvx --from amqtt amqtt` | `node` | the image has no broker |
-| `/tool/fetch` | HTTP (any port) | `python3 -m http.server` (core) | `node` | |
+| `/tool/fetch` | HTTP (a set port; tested 8080) | `python3 -m http.server` (core) | `node` | |
 | ICMP | echo, traceroute | `ping`, `traceroute -I`/`-T` (core); `mtr` (core) | root; `mtr` as `node` | |
 | ARP, IPv6 ND | ARP, ND | `arping`, `arp-scan`, `ndisc6`, `rdisc6` (`routing`) | root | the host only (L2); `rdisc6` got no RA |
 | `/ip/dhcp-server` | DHCP discover | `nmap --script broadcast-dhcp-discover` (`routing`) | root | the host's app bridge only |
@@ -857,7 +864,7 @@ interfaces and tunnels). "Runs as" is the least it took.
 | `/interface/gre`, `ipip`, `6to4`, `vlan`, `l2tp-ether` | GRE, IPIP, 6to4, 802.1Q, L2TPv3 | `ip link`, `ip l2tp` (core) | — | not in the container's kernel |
 | `/interface/eoip` | EoIP | none | — | no Linux driver; not tried |
 | `/interface/sstp-server`, `l2tp-server`, `pppoe-server`, `pptp-server` | PPP sessions | `pppd`, `sstpc`, `xl2tpd`, `pppoe` in a `labs` guest | — | no `/dev/ppp` in the app |
-| `/queue` | shaping, delay, loss | `tc` (core) | — | only `pfifo` in the container: use RouterOS queues |
+| `/queue` | shaping, delay, loss | `tc` (core) | — | of the root qdiscs tried, only `pfifo` was accepted (no `netem`, `tbf`, `htb`): use RouterOS queues |
 
 Not tried yet: WireGuard through the masquerade, RouterOS dialling the
 container for IPsec or WireGuard, OpenVPN TAP mode, a ZeroTier network with
@@ -1133,9 +1140,10 @@ of 1024 or above (tested with NetFlow v5) all work as the unprivileged app
 user. Live capture with `tcpdump -i`/`dumpcap -i` needs `CAP_NET_RAW` and is
 refused without it. Without privileges, save a capture on the router
 (`/tool/sniffer` with `file-name=`) and copy the file over, or point
-`/ip/traffic-flow` at `nfcapd`. Receiving a live TZSP stream without
-privileges needs a UDP listener in front of the decoder and is not tested
-here.
+`/ip/traffic-flow` at `nfcapd`. A live TZSP stream from `/tool/sniffer`
+needs no privileges either: `tshark -i udpdump -o
+extcap.udpdump.port:37008 -o extcap.udpdump.payload:tzsp`, started through
+the `tshark` wrapper, decoded one as `node` on RouterOS 7.25.3.
 
 `vpn` and `routing` grant nothing either. Without privileges, the strongSwan
 `pki` CA and certificate workflow (the same certificates RouterOS IKEv2

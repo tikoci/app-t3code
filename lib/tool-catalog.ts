@@ -130,7 +130,7 @@ export const GROUPS: readonly GroupDef[] = [
 		packages: ["tcpdump", "tshark", "wireshark-common", "nfdump"],
 		checks: cmd("tcpdump", "tshark", "dumpcap", "capinfos", "editcap", "mergecap", "text2pcap", "nfcapd", "nfdump"),
 		privileges:
-			"None: offline decoding and capture-file tools, `dumpcap -D`, nfcapd on ports >=1024. CAP_NET_RAW: live capture (tcpdump -i, dumpcap/tshark -i). Receiving a TZSP stream (RouterOS /tool/sniffer streaming) needs no privilege: `tshark -i udpdump` with `-o extcap.udpdump.payload:tzsp` on a UDP port >=1024, through the tshark wrapper.",
+			"None: offline decoding and capture-file tools, `dumpcap -D`, nfcapd on ports >=1024. CAP_NET_RAW: live capture (tcpdump -i, dumpcap/tshark -i); as root on RouterOS, tcpdump needs `-Z root` (the image has no tcpdump user). Receiving a TZSP stream (RouterOS /tool/sniffer streaming) needs no privilege: `tshark -i udpdump` with `-o extcap.udpdump.payload:tzsp` on a UDP port >=1024, through the tshark wrapper.",
 		// Measured on amd64 (2026-11-06): 152 MiB unpacked from 30.5 MiB of .debs.
 		approxBytes: 160 * 1024 * 1024,
 		versionArgs: { nfcapd: ["-V"], nfdump: ["-V"] },
@@ -353,7 +353,7 @@ export const CORE_CHECKS: readonly Check[] = [
 
 /** What the core network tools need beyond installation (verified on the app image under Docker, 2026-11-06). */
 export const CORE_PRIVILEGES =
-	"None for ordinary client use: dig, whois, nc/socat and iperf3 on ports >=1024, SNMP, RADIUS and MQTT clients, curl/ssh/centrs, UDP traceroute, ip and ethtool queries. ping uses ICMP echo sockets, which net.ipv4.ping_group_range must allow (Docker allows every group; the image's ping has no file capability), otherwise CAP_NET_RAW. mtr: its helper mtr-packet has a cap_net_raw file capability, so CAP_NET_RAW must be in the container's bounding set. CAP_NET_RAW: traceroute -T/-I, radsniff live capture. CAP_NET_ADMIN: ip and ethtool changes. On RouterOS, `/container/shell` with user=root has every capability and node none, privileged or not; ping_group_range there is `65534 65534`, so node's ping is refused (mtr works).";
+	"None for ordinary client use: dig, whois, nc/socat and iperf3 on ports >=1024, SNMP, RADIUS and MQTT clients, curl/ssh/centrs, UDP traceroute, ip and ethtool queries. ping uses ICMP echo sockets, which net.ipv4.ping_group_range must allow (Docker allows every group; the image's ping has no file capability), otherwise CAP_NET_RAW. mtr: its helper mtr-packet has a cap_net_raw file capability, so CAP_NET_RAW must be in the container's bounding set. CAP_NET_RAW: traceroute -T/-I, radsniff live capture. CAP_NET_ADMIN: ip and ethtool changes. On RouterOS (7.25.3, unprivileged app), `/container/shell` with user=root has every capability and node none; ping_group_range there is `65534 65534` (`1 0` in a privileged container), so node's ping is refused (mtr works).";
 
 /**
  * Where every network package named in the 2026-11-05 research lives. `core`
