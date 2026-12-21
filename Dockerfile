@@ -10,13 +10,13 @@
 #
 # Build:
 #   docker buildx build --platform linux/amd64,linux/arm64 \
-#     --build-arg T3CODE_VER=0.1.16 -t ghcr.io/tikoci/app-t3code:0.1 .
+#     --build-arg T3CODE_VER=0.1.17 -t ghcr.io/tikoci/app-t3code:0.1 .
 # Run (plain HTTP on 3773; terminate TLS in front for remote use):
 #   docker run -p 3773:3773 -v t3code:/data -e PUBLIC_URL=https://t3.example.com ghcr.io/tikoci/app-t3code:0.1
 
 ARG NODE_VER=24
 ARG BUN_VER=1.4.5
-ARG UV_VER=0.13.15
+ARG UV_VER=0.14.0
 
 FROM oven/bun:${BUN_VER}-slim AS bun
 
@@ -26,10 +26,10 @@ FROM ghcr.io/astral-sh/uv:${UV_VER} AS uv
 FROM node:${NODE_VER}-trixie-slim AS runtime
 
 ARG TARGETARCH
-ARG T3CODE_VER=0.1.16
+ARG T3CODE_VER=0.1.17
 ARG QUICKCHR_VER=next
 ARG CENTRS_VER=next
-ARG GH_VER=2.107.0
+ARG GH_VER=2.108.0
 
 ENV T3CODE_VER="${T3CODE_VER}"
 ENV T3CODE_HOST=0.0.0.0
@@ -131,7 +131,7 @@ WORKDIR /tmp
 
 RUN set -eu; \
     if [ -z "${T3CODE_VER}" ]; then \
-      echo "T3CODE_VER is required (example: 0.1.16)"; \
+      echo "T3CODE_VER is required (example: 0.1.17)"; \
       exit 1; \
     fi; \
     case "${TARGETARCH}" in \

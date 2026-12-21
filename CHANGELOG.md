@@ -14,6 +14,17 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- T3 Code 0.1.17 (#80). The image now ships upstream
+  [v0.1.17](https://github.com/pingdotgg/t3code/releases/tag/v0.1.17);
+  `:0.1`, `:0` and `:latest` move to it, and builds are now named
+  `0.1.17-app.<N>`. T3's server paths (`apps/server/src/config.ts`) and
+  its list of provider drivers are unchanged, so the `/data/.t3` layout and
+  the `T3APP_PROVIDERS` tokens stay as they were.
+- gh 2.108.0 and uv 0.14.0 in the image. uv 0.14 is a minor release with
+  breaking changes upstream (a content-addressed cache by default, several
+  deprecated flags removed); see its
+  [release notes](https://github.com/astral-sh/uv/releases/tag/0.14.0).
+  Bun stays at 1.4.5 for now.
 - RouterOS results in the privilege notes (#7). README's *Privileges by
   tool* table gains a RouterOS column from the 7.25.3 CHR lab, and a new
   *Tools ↔ RouterOS map* lists which tool works with which RouterOS

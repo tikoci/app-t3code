@@ -14,14 +14,14 @@ on:
       t3code_ver:
         description: "Upstream T3 Code version (stable only, no nightlies)"
         required: false
-        default: "0.1.16"
+        default: "0.1.17"
 
 permissions:
   contents: read
   packages: write
 
 env:
-  T3CODE_VER: ${{ github.event.inputs.t3code_ver || '0.1.16' }}
+  T3CODE_VER: ${{ github.event.inputs.t3code_ver || '0.1.17' }}
 
 jobs:
   lint-test:
@@ -60,8 +60,8 @@ jobs:
       - run: bun run check
       - name: Install pinned hadolint, ShellCheck and actionlint
         env:
-          HADOLINT_VER: "2.16.1"
-          HADOLINT_SHA256: a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+          HADOLINT_VER: "2.17.0"
+          HADOLINT_SHA256: f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3
           SHELLCHECK_VER: "0.12.0"
           SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
           ACTIONLINT_VER: "1.7.12"

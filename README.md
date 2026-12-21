@@ -126,10 +126,10 @@ preserve project records while losing their worktrees or scratch files.
 Do not clear `.t3` during upgrades. Its `runtime`, `tools`, and `caches`
 directories contain downloadable runtimes and caches, but worktrees and
 userdata contain user work. Use T3's
-[storage cleanup settings](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/project-settings.md#storage-cleanup)
+[storage cleanup settings](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/project-settings.md#storage-cleanup)
 to manage disk use. The paths above are grounded in upstream's
-[server path definitions](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/config.ts)
-and [workspace folders](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/thread-sidebar.md).
+[server path definitions](https://github.com/pingdotgg/t3code/blob/v0.1.17/apps/server/src/config.ts)
+and [workspace folders](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/thread-sidebar.md).
 
 Back up the complete `/data` volume with the app stopped before upgrading
 (databases and their sidecars must be copied together). Keep external project
@@ -1285,7 +1285,7 @@ workload (agents + browser), not from a datasheet.
 Images track upstream **stable** T3 Code releases only — no nightlies
 (CI still accepts any `T3CODE_VER` input for one-off builds):
 
-- `ghcr.io/tikoci/app-t3code:0.1.16` — exact release
+- `ghcr.io/tikoci/app-t3code:0.1.17` — exact release
 - `ghcr.io/tikoci/app-t3code:0.1`, `:0`, `:latest` — stability aliases
 - `ghcr.io/tikoci/app-t3code:<version>-app.<N>` — one promoted build, never
   moved. `N` is the `ci` workflow's run number. PR and branch runs use
