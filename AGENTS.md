@@ -222,7 +222,7 @@ reference. Every area follows these rules:
   `gh workflow run ci.yml --ref <branch>` builds both arches, pushes
   `:sha-<commit>` and runs the arm64 test (it never promotes off `main`).
 - **The reviewer is a different model from the author.** Claude-authored work
-  is reviewed by Codex on `gpt-6.1-sol`. Work that sol authored is reviewed by
+  is reviewed by Codex on `gpt-6.2-sol`. Work that sol authored is reviewed by
   Claude Opus. The owner may swap them depending on credits and rate limits.
 - Marking a PR ready starts CodeRabbit (`.coderabbit.yaml`: no drafts, one
   pass, no incremental re-reviews). The OSS plan is rate-limited, so don't push
