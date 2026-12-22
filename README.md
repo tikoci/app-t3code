@@ -847,7 +847,7 @@ does.
 
 | Group | Tools | RouterOS features | Runs as in the app |
 |---|---|---|---|
-| core | `centrs`; a `python3` MNDP announcement | `/ip/service` (API and REST; SSH takes keys only, and a key login was not tried), MAC-Telnet (the host only, L2), MNDP (`centrs discover`; the host lists the container), `/tool/bandwidth-server` and `-test` (`centrs btest`) | `node` |
+| core | `centrs`; a `python3` MNDP announcement | `/ip/service` (API and REST; centrs SSH uses keys only, and a key login was not tried), MAC-Telnet (the host only, L2), MNDP (`centrs discover`; the host lists the container), `/tool/bandwidth-server` and `-test` (`centrs btest`) | `node` |
 | core | `dig`, `snmpwalk`/`snmpget`, `radtest`/`radclient`, `mosquitto_pub`/`_sub`, `curl`, `socat`, `python3 -m http.server` | `/ip/dns`, `/snmp`, `/user-manager`, `/radius/incoming`, `/iot/mqtt`, WebFig, remote syslog, `/tool/fetch` | `node`; root for an SNMP trap listener on 162 |
 | core | `ping`, `traceroute -I`/`-T`, `mtr`; `python3` raw frames | ICMP; sending LLDP, a PPPoE PADI | root; `mtr` as `node` |
 | core | `ip link` | `/interface/vxlan` | root |
