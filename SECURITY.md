@@ -100,7 +100,10 @@ backup apart from the encrypted CDB.
 
 A router password imported on stdin is stored in the host's encrypted
 CDB record. RouterOS account permissions control what
-the agent can do. Other targets use their own records. A global Centrs
+the agent can do; the README has a
+[read-only account](README.md#reach-the-routeros-host-with-centrs) for it.
+Startup's log of creating the address book, `host-cdb.log`, holds the
+host's address and centrs error codes, never the key or a password. Other targets use their own records. A global Centrs
 target password or a password stored in `__default__` can apply to other
 routers, including targets outside the address book.
 

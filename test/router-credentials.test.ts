@@ -40,6 +40,7 @@ if (args[0] === "settings") {
   if (!keyFile && readFileSync(path, "utf8") !== "open CDB") fail("cdb/password-required");
   if (keyFile && !existsSync(keyFile)) fail("cdb/password-unavailable");
   if (process.env.TEST_CENTRS_WRONG_KEY) fail("cdb/decrypt-failed");
+  console.log(JSON.stringify({ data: [{ target: process.env.TEST_CENTRS_TARGET ?? "172.18.0.1" }] }));
 } else {
   process.exit(2);
 }
@@ -127,14 +128,27 @@ test("a centrs call that outlasts its limit is named as a timeout, and the next 
 });
 
 test("status names the host and whether its address book exists, without running centrs", () => {
-	const missing = buildHostCdbStatus(env);
-	expect(missing).toEqual({ host: "172.18.0.1", addressBook: cdb, exists: false });
+	const uid = 1000; // Root's home is always /data, and the suite may run as root.
+	const missing = buildHostCdbStatus(env, uid);
+	expect(missing).toEqual({ host: "172.18.0.1", addressBook: cdb, exists: false, seedSkippedBy: null });
 	expect(formatHostCdbStatus(missing)).toContain("missing");
 	expect(initHostCdb(env, command)).toBe(true);
-	expect(formatHostCdbStatus(buildHostCdbStatus(env))).toEndWith(`${cdb}: present`);
-	const standalone = buildHostCdbStatus({ ...env, T3APP_ROUTEROS_HOST: "[networkRouterIP]" });
+	expect(formatHostCdbStatus(buildHostCdbStatus(env, uid))).toEndWith(`${cdb}: present`);
+	const standalone = buildHostCdbStatus({ ...env, T3APP_ROUTEROS_HOST: "[networkRouterIP]" }, uid);
 	expect(standalone.host).toBeNull();
 	expect(formatHostCdbStatus(standalone)).toContain("not on RouterOS");
+});
+
+test("status reports the operator's own address book, and that startup does not seed it", () => {
+	const uid = 1000;
+	expect(initHostCdb(env, command)).toBe(true); // A default book centrs no longer uses.
+	const custom = join(home, "custom.cdb");
+	const byFile = buildHostCdbStatus({ ...env, CENTRS_CDB_FILE: custom }, uid);
+	expect(byFile).toMatchObject({ addressBook: custom, exists: false, seedSkippedBy: "CENTRS_CDB_FILE" });
+	expect(formatHostCdbStatus(byFile)).toEndWith(`${custom}: missing; CENTRS_CDB_FILE is set, so startup does not add the host`);
+	const byPassword = buildHostCdbStatus({ ...env, CENTRS_CDB_PASSWORD: "" }, uid);
+	expect(byPassword).toMatchObject({ addressBook: cdb, exists: true, seedSkippedBy: "CENTRS_CDB_PASSWORD" });
+	expect(formatHostCdbStatus(byPassword)).toContain("present; CENTRS_CDB_PASSWORD is set");
 });
 
 test("a missing key blocks seeding and a lost or wrong key leaves an existing CDB intact", () => {
@@ -214,8 +228,22 @@ test("a directory is reported without being treated as an address book", () => {
 	expect(lstatSync(cdb).isDirectory()).toBe(true);
 });
 
-test("the seed preserves a CDB created by another writer during initialization", () => {
-	expect(initHostCdb({ ...env, TEST_CENTRS_CONCURRENT_CDB: cdb }, command)).toBe(true);
+test("the seed preserves a CDB created by another writer, and names a missing host record then and at later starts", () => {
+	const other = { ...env, TEST_CENTRS_CONCURRENT_CDB: cdb, TEST_CENTRS_TARGET: "10.0.0.9" };
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		for (const start of [1, 2]) {
+			expect(initHostCdb(other, command)).toBe(true);
+			expect(log).toHaveBeenCalledTimes(start);
+			expect(log).toHaveBeenLastCalledWith(
+				"t3app: RouterOS CDB: the address book has no record for 172.18.0.1; add it with: centrs devices add 172.18.0.1 --group host",
+			);
+		}
+		expect(initHostCdb({ ...other, TEST_CENTRS_TARGET: "172.18.0.1" }, command)).toBe(true);
+		expect(log).toHaveBeenCalledTimes(2);
+	} finally {
+		log.mockRestore();
+	}
 	expect(readFileSync(cdb, "utf8")).toBe("operator CDB");
 	expect(readdirSync(dirname(cdb))).toEqual(["winbox.cdb"]);
 });

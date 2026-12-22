@@ -23,21 +23,31 @@ export function hostCdbLogPath(env: NodeJS.ProcessEnv = process.env): string {
 export interface HostCdbStatus {
 	/** The RouterOS host's address, or null off RouterOS (the placeholder is unexpanded). */
 	host: string | null;
-	/** centrs's default address book. Whether it holds the host is centrs's to say. */
+	/** CENTRS_CDB_FILE, or centrs's default. Whether it holds the host is centrs's to say. */
 	addressBook: string;
 	exists: boolean;
+	/** The operator's own setting that makes startup leave the address book alone. */
+	seedSkippedBy: "CENTRS_CDB_FILE" | "CENTRS_CDB_PASSWORD" | null;
+}
+
+/** Operator-owned locations and value-based keys stay outside the bootstrap. */
+function seedSkippedBy(env: NodeJS.ProcessEnv): HostCdbStatus["seedSkippedBy"] {
+	if (env["CENTRS_CDB_FILE"]) return "CENTRS_CDB_FILE";
+	return env["CENTRS_CDB_PASSWORD"] !== undefined ? "CENTRS_CDB_PASSWORD" : null;
 }
 
 /** For `t3app status`: reads paths only and never runs centrs. */
-export function buildHostCdbStatus(env: NodeJS.ProcessEnv = process.env): HostCdbStatus {
+export function buildHostCdbStatus(env: NodeJS.ProcessEnv = process.env, uid: number | undefined = process.getuid?.()): HostCdbStatus {
 	const host = env[ROUTER_IP];
-	const addressBook = join(appHome(env), ".config", "tikoci", "winbox.cdb");
-	return { host: host && isIP(host) ? host : null, addressBook, exists: existsSync(addressBook) };
+	const addressBook = env["CENTRS_CDB_FILE"] || join(appHome(env, uid), ".config", "tikoci", "winbox.cdb");
+	return { host: host && isIP(host) ? host : null, addressBook, exists: existsSync(addressBook), seedSkippedBy: seedSkippedBy(env) };
 }
 
 export function formatHostCdbStatus(status: HostCdbStatus): string {
 	if (!status.host) return "not on RouterOS (no host address)";
-	return `host ${status.host}; centrs address book ${status.addressBook}: ${status.exists ? "present" : "missing (created at start; see the log)"}`;
+	const missing = status.seedSkippedBy ? "missing" : "missing (created at start; see the log)";
+	const skipped = status.seedSkippedBy ? `; ${status.seedSkippedBy} is set, so startup does not add the host` : "";
+	return `host ${status.host}; centrs address book ${status.addressBook}: ${status.exists ? "present" : missing}${skipped}`;
 }
 
 function pathInfo(path: string) {
@@ -77,9 +87,22 @@ export function initHostCdb(env: NodeJS.ProcessEnv = process.env, centrs: readon
 		return result.stdout;
 	}
 
+	/**
+	 * Check that centrs can read an address book we did not write, and leave it
+	 * alone. A centrs command run before the seed finishes can create one
+	 * without the host, so say when it has no record for it.
+	 */
+	function checkExisting(): void {
+		// Naming the file makes a CDB that disappears after the check an error
+		// (cdb/not-found), not an empty default list.
+		const records: unknown = JSON.parse(run(["devices", "list", "--cdb-file", cdb]).toString()).data;
+		if (Array.isArray(records) && !records.some((record) => record?.target === host)) {
+			console.error(`t3app: RouterOS CDB: the address book has no record for ${host}; add it with: centrs devices add ${host} --group host`);
+		}
+	}
+
 	try {
-		// Keep operator-owned locations and value-based keys outside the bootstrap.
-		if (env["CENTRS_CDB_FILE"] || env["CENTRS_CDB_PASSWORD"] !== undefined) return true;
+		if (seedSkippedBy(env)) return true;
 		// Centrs settings get reads the file even when ordinary commands skip it.
 		const skipConfig = /^(1|true|yes|on)$/i.test(env["CENTRS_SKIP_ENV_FILE"]?.trim() ?? "");
 		if (!skipConfig && pathInfo(config) && JSON.parse(run(["settings", "get", "CENTRS_CDB_FILE"]).toString()).data?.value) return true;
@@ -99,9 +122,7 @@ export function initHostCdb(env: NodeJS.ProcessEnv = process.env, centrs: readon
 				const target = existing.isSymbolicLink() ? statSync(cdb, { throwIfNoEntry: false }) : existing;
 				if (!target) throw new Error("winbox.cdb symlink points to a missing file");
 				if (!target.isFile()) throw new Error("winbox.cdb must point to a regular file");
-				// Naming the file makes a CDB that disappears after the check an error
-				// (cdb/not-found), not an empty default list.
-				run(["devices", "list", "--cdb-file", cdb]);
+				checkExisting();
 				return true;
 			}
 			if (!key) throw new Error(`provide the app key file via ${CDB_KEY_FILE}`);
@@ -117,6 +138,7 @@ export function initHostCdb(env: NodeJS.ProcessEnv = process.env, centrs: readon
 					linkSync(stagedCdb, cdb);
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+					checkExisting();
 				}
 			} finally {
 				rmSync(staging, { recursive: true, force: true });

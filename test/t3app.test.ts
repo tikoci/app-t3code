@@ -122,7 +122,9 @@ describe("legacy T3CODE_* keys", () => {
 describe("t3app status", () => {
 	let saved: Record<string, string | undefined>;
 	beforeEach(() => {
-		saved = { T3APP_TOOL_GROUPS: process.env["T3APP_TOOL_GROUPS"], T3APP_PROVIDERS: process.env["T3APP_PROVIDERS"], T3APP_SKILLS: process.env["T3APP_SKILLS"], T3CODE_PROVIDERS: process.env["T3CODE_PROVIDERS"] };
+		const keys = ["T3APP_TOOL_GROUPS", "T3APP_PROVIDERS", "T3APP_SKILLS", "T3CODE_PROVIDERS", "T3APP_ROUTEROS_HOST"];
+		saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+		delete process.env["T3APP_ROUTEROS_HOST"];
 	});
 	afterEach(() => {
 		for (const [key, value] of Object.entries(saved)) {

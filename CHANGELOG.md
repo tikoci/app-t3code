@@ -21,7 +21,8 @@ gives them their `-app.<N>` heading.
   call gets two minutes, T3 doesn't wait for it, the run logs to
   `/data/.local/state/t3code/host-cdb.log`, and `t3app status` (also
   `--json`, as `router`) shows the host address and whether the address
-  book exists.
+  book exists. The log also names an existing address book that has no
+  record for the host.
 - README: the read-only RouterOS account to give the agent, and where to
   put its password while importing it (#47).
 

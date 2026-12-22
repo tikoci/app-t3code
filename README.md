@@ -202,14 +202,17 @@ network of the address above:
 ```
 
 Then, in the container terminal, import the password into the host record
-from a private file, and remove the file. You can use a file delivered by a
+from a private file, and remove the file once that worked. You can use a file delivered by a
 T3 secret request. For one you write yourself, `/dev/shm` is in memory;
 `/tmp` is on the app disk. Replace the example address and file path.
 
 ```sh
-centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /dev/shm/router-password
-rm /dev/shm/router-password
+centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /dev/shm/router-password &&
+  rm /dev/shm/router-password
 ```
+
+A failed import keeps the file so you can try again. Remove it yourself if
+you give up.
 
 centrs uses these credentials for that address only. Another address, even
 another one of the same router, needs its own record. Keep the account
@@ -218,8 +221,10 @@ with passwordless `admin`, set `T3APP_ROUTEROS_LAB_ADMIN=yes` before
 first start, or use `centrs devices set 172.18.0.1 --user admin` after
 startup, with the actual host address. Preserve
 `T3APP_ROUTEROS_HOST=[networkRouterIP]` if replacing the full app
-environment list. An existing address book stays in place. Edit it with
-Centrs when the host address or account changes.
+environment list. An existing address book stays in place, including one
+that a `centrs devices add` creates before startup gets to it. If it has no
+record for the host address, each start says so in `host-cdb.log`. Edit it
+with Centrs when the host address or account changes.
 
 An image-only `/app/update` keeps existing installations usable. To add
 automatic seeding to an install with the older YAML, follow the
