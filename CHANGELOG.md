@@ -14,6 +14,10 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+## 0.1.17-app.329 — 2026-12-22
+
+`sha-4a62487`.
+
 - The RouterOS host's centrs address book is now created in the background
   (#47). It used to run before T3 started, with 8 s per `centrs` call, so a
   slow or busy disk could leave a new install without an address book until
