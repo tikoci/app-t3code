@@ -25,9 +25,12 @@ function fail(code) {
   console.error(JSON.stringify({ error: { code, message: "dummy key" } }));
   process.exit(1);
 }
-if (process.env.TEST_CENTRS_HANG) Bun.sleepSync(20_000);
+if (process.env.TEST_CENTRS_HANG) {
+  process.on("SIGTERM", () => {});
+  Bun.sleepSync(20_000);
+}
 if (args[0] === "settings") {
-  console.log(JSON.stringify({ data: { value: process.env.TEST_CENTRS_CONFIG_CDB ?? null } }));
+  console.log(process.env.TEST_CENTRS_GARBAGE ?? JSON.stringify({ data: { value: process.env.TEST_CENTRS_CONFIG_CDB ?? null } }));
 } else if (args[1] === "init") {
   if (!args.includes("--encrypt") || !args.includes("--cdb-password-file")) process.exit(2);
   writeFileSync(path, "unseeded");
@@ -35,12 +38,12 @@ if (args[0] === "settings") {
   if (process.env.TEST_CENTRS_FAIL) fail("cdb/password-unavailable");
   writeFileSync(path, JSON.stringify(args));
   if (process.env.TEST_CENTRS_CONCURRENT_CDB) writeFileSync(process.env.TEST_CENTRS_CONCURRENT_CDB, "operator CDB");
-} else if (args[1] === "list") {
+} else if (args[1] === "show") {
   const keyFile = process.env.CENTRS_CDB_PASSWORD_FILE;
   if (!keyFile && readFileSync(path, "utf8") !== "open CDB") fail("cdb/password-required");
   if (keyFile && !existsSync(keyFile)) fail("cdb/password-unavailable");
   if (process.env.TEST_CENTRS_WRONG_KEY) fail("cdb/decrypt-failed");
-  console.log(JSON.stringify({ data: [{ target: process.env.TEST_CENTRS_TARGET ?? "172.18.0.1" }] }));
+  if (process.env.TEST_CENTRS_LOOKUP) fail(process.env.TEST_CENTRS_LOOKUP);
 } else {
   process.exit(2);
 }
@@ -127,9 +130,9 @@ test("a centrs call that outlasts its limit is named as a timeout, and the next 
 	expect(existsSync(cdb)).toBe(true);
 });
 
-test("status names the host and whether its address book exists, without running centrs", () => {
+test("status names the host and whether its address book exists, without needing centrs", () => {
 	const uid = 1000; // Root's home is always /data, and the suite may run as root.
-	const missing = buildHostCdbStatus(env, uid);
+	const missing = buildHostCdbStatus(env, uid, ["/nonexistent/centrs"]);
 	expect(missing).toEqual({ host: "172.18.0.1", addressBook: cdb, exists: false, seedSkippedBy: null });
 	expect(formatHostCdbStatus(missing)).toContain("missing");
 	expect(initHostCdb(env, command)).toBe(true);
@@ -151,6 +154,24 @@ test("status reports the operator's own address book, and that startup does not 
 	expect(formatHostCdbStatus(byPassword)).toContain("present; CENTRS_CDB_PASSWORD is set");
 });
 
+test("status follows a path in the centrs settings file, and says when it cannot read it", () => {
+	const uid = 1000;
+	expect(initHostCdb(env, command)).toBe(true); // A default book centrs no longer uses.
+	const custom = join(home, "custom.cdb");
+	const config = join(home, "xdg", "tikoci", "centrs.env");
+	mkdirSync(dirname(config), { recursive: true });
+	writeFileSync(config, `CENTRS_CDB_FILE=${custom}\n`);
+	const configured = { ...env, XDG_CONFIG_HOME: join(home, "xdg"), TEST_CENTRS_CONFIG_CDB: custom };
+	expect(buildHostCdbStatus(configured, uid, command)).toEqual({ host: "172.18.0.1", addressBook: custom, exists: false, seedSkippedBy: "CENTRS_CDB_FILE" });
+	expect(buildHostCdbStatus({ ...configured, CENTRS_SKIP_ENV_FILE: "yes" }, uid, command)).toMatchObject({ addressBook: cdb, exists: true, seedSkippedBy: null });
+	const hung = buildHostCdbStatus({ ...configured, TEST_CENTRS_HANG: "yes" }, uid, command, 500);
+	expect(hung).toMatchObject({ addressBook: null, exists: false, error: "centrs settings get timed out after 0.5 s" });
+	expect(formatHostCdbStatus(hung)).toContain("unknown: centrs settings get timed out");
+	const garbage = buildHostCdbStatus({ ...configured, TEST_CENTRS_GARBAGE: "sekrit" }, uid, command);
+	expect(garbage.error).toBe("centrs settings get returned no JSON");
+	expect(buildHostCdbStatus(configured, uid, ["/nonexistent/centrs"]).addressBook).toBeNull();
+});
+
 test("a missing key blocks seeding and a lost or wrong key leaves an existing CDB intact", () => {
 	const log = spyOn(console, "error").mockImplementation(() => {});
 	const missing = { ...env, CENTRS_CDB_PASSWORD_FILE: join(home, "missing") };
@@ -161,12 +182,12 @@ test("a missing key blocks seeding and a lost or wrong key leaves an existing CD
 		expect(initHostCdb(env, command)).toBe(true);
 		const before = readFileSync(cdb, "utf8");
 		expect(initHostCdb(missing, command)).toBe(false);
-		expect(log).toHaveBeenCalledWith("t3app: RouterOS CDB: centrs devices list failed (cdb/password-unavailable)");
+		expect(log).toHaveBeenCalledWith("t3app: RouterOS CDB: centrs devices show failed (cdb/password-unavailable)");
 		expect(initHostCdb({ ...env, TEST_CENTRS_WRONG_KEY: "yes" }, command)).toBe(false);
-		expect(log).toHaveBeenCalledWith("t3app: RouterOS CDB: centrs devices list failed (cdb/decrypt-failed)");
+		expect(log).toHaveBeenCalledWith("t3app: RouterOS CDB: centrs devices show failed (cdb/decrypt-failed)");
 		for (const keyFile of [undefined, ""]) {
 			expect(initHostCdb({ ...env, CENTRS_CDB_PASSWORD_FILE: keyFile }, command)).toBe(false);
-			expect(log).toHaveBeenLastCalledWith("t3app: RouterOS CDB: centrs devices list failed (cdb/password-required)");
+			expect(log).toHaveBeenLastCalledWith("t3app: RouterOS CDB: centrs devices show failed (cdb/password-required)");
 		}
 		expect(readFileSync(cdb, "utf8")).toBe(before);
 	} finally {
@@ -207,7 +228,7 @@ test("an existing symlink is checked through Centrs and its target is preserved"
 	const log = spyOn(console, "error").mockImplementation(() => {});
 	try {
 		expect(initHostCdb({ ...env, CENTRS_CDB_PASSWORD_FILE: undefined }, command)).toBe(false);
-		expect(log).toHaveBeenCalledWith("t3app: RouterOS CDB: centrs devices list failed (cdb/password-required)");
+		expect(log).toHaveBeenCalledWith("t3app: RouterOS CDB: centrs devices show failed (cdb/password-required)");
 		expect(initHostCdb(env, command)).toBe(true);
 	} finally {
 		log.mockRestore();
@@ -229,7 +250,7 @@ test("a directory is reported without being treated as an address book", () => {
 });
 
 test("the seed preserves a CDB created by another writer, and names a missing host record then and at later starts", () => {
-	const other = { ...env, TEST_CENTRS_CONCURRENT_CDB: cdb, TEST_CENTRS_TARGET: "10.0.0.9" };
+	const other = { ...env, TEST_CENTRS_CONCURRENT_CDB: cdb, TEST_CENTRS_LOOKUP: "cdb/not-found-target" };
 	const log = spyOn(console, "error").mockImplementation(() => {});
 	try {
 		for (const start of [1, 2]) {
@@ -239,7 +260,7 @@ test("the seed preserves a CDB created by another writer, and names a missing ho
 				"t3app: RouterOS CDB: the address book has no record for 172.18.0.1; add it with: centrs devices add 172.18.0.1 --group host",
 			);
 		}
-		expect(initHostCdb({ ...other, TEST_CENTRS_TARGET: "172.18.0.1" }, command)).toBe(true);
+		for (const lookup of ["", "identity/ambiguous"]) expect(initHostCdb({ ...other, TEST_CENTRS_LOOKUP: lookup }, command)).toBe(true);
 		expect(log).toHaveBeenCalledTimes(2);
 	} finally {
 		log.mockRestore();

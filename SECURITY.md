@@ -98,8 +98,10 @@ file, `<disk>/apps/t3code/secret-t3code_cdb_key`, is readable by anyone
 with access to that file or a backup that includes it. Keep that key
 backup apart from the encrypted CDB.
 
-A router password imported on stdin is stored in the host's encrypted
-CDB record. RouterOS account permissions control what
+A router password imported on stdin is stored in the host's CDB record.
+The address book startup creates is encrypted. Startup leaves an existing one
+as it is, and an unencrypted one stores passwords as plain text, even with the
+key configured, until `centrs devices encrypt` converts it. RouterOS account permissions control what
 the agent can do; the README has a
 [read-only account](README.md#reach-the-routeros-host-with-centrs) for it.
 Startup's log of creating the address book, `host-cdb.log`, holds the

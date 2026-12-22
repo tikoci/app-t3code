@@ -204,15 +204,22 @@ network of the address above:
 Then, in the container terminal, import the password into the host record
 from a private file, and remove the file once that worked. You can use a file delivered by a
 T3 secret request. For one you write yourself, `/dev/shm` is in memory;
-`/tmp` is on the app disk. Replace the example address and file path.
+`/tmp` is on the app disk. `centrs devices encrypt` does nothing to the
+address book startup creates, which is already encrypted. An unencrypted one
+you brought yourself would store the password as plain text, so this encrypts
+it with the app's CDB key first. Replace the example address and file path.
 
 ```sh
-centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /dev/shm/router-password &&
+centrs devices encrypt &&
+  centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /dev/shm/router-password &&
   rm /dev/shm/router-password
 ```
 
-A failed import keeps the file so you can try again. Remove it yourself if
-you give up.
+If a step fails, the file stays so you can try again. Remove it yourself if
+you give up. Encrypting an open address book leaves its old copy beside it as
+`winbox.cdb.bak.<date>`, still in plain text. `centrs devices` ignores a
+`CENTRS_CDB_FILE` set in `centrs.env`; if you use one, add `--cdb-file <path>`
+to both commands.
 
 centrs uses these credentials for that address only. Another address, even
 another one of the same router, needs its own record. Keep the account

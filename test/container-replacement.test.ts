@@ -363,7 +363,7 @@ test.skipIf(!image)(
 			expect(combined.skills.tokens[0]).toMatchObject({ state: "resolved" });
 			expect(combined.providers.providers.find((p: { token: string }) => p.token === "codex")).toMatchObject({ state: "ready" });
 			expect(combined.ignoredEnv).toEqual([]);
-			expect(combined.router).toEqual({ host: null, addressBook: "/data/.config/tikoci/winbox.cdb", exists: false });
+			expect(combined.router).toEqual({ host: null, addressBook: "/data/.config/tikoci/winbox.cdb", exists: false, seedSkippedBy: null });
 			expect(Bun.spawnSync(["docker", "exec", name, "t3app", "tools", "install", "now"]).exitCode).toBe(2);
 			// Root (`/container/shell user=root`): tool commands switch to node, so
 			// nothing in the home becomes root-owned; providers install refuses.
