@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { initHostCdb } from "../lib/router-credentials.ts";
+import { buildHostCdbStatus, formatHostCdbStatus, initHostCdb } from "../lib/router-credentials.ts";
 
 let home: string;
 let cdb: string;
@@ -25,6 +25,7 @@ function fail(code) {
   console.error(JSON.stringify({ error: { code, message: "dummy key" } }));
   process.exit(1);
 }
+if (process.env.TEST_CENTRS_HANG) Bun.sleepSync(20_000);
 if (args[0] === "settings") {
   console.log(JSON.stringify({ data: { value: process.env.TEST_CENTRS_CONFIG_CDB ?? null } }));
 } else if (args[1] === "init") {
@@ -110,6 +111,30 @@ test("a failed seed leaves no partial CDB and the next start can retry", () => {
 	}
 	expect(initHostCdb(env, command)).toBe(true);
 	expect(existsSync(cdb)).toBe(true);
+});
+
+test("a centrs call that outlasts its limit is named as a timeout, and the next start seeds", () => {
+	const log = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		expect(initHostCdb({ ...env, TEST_CENTRS_HANG: "yes" }, command, 500)).toBe(false);
+		expect(readdirSync(dirname(cdb))).toEqual([]);
+		expect(log).toHaveBeenCalledWith("t3app: RouterOS CDB: centrs devices init timed out after 0.5 s");
+	} finally {
+		log.mockRestore();
+	}
+	expect(initHostCdb(env, command)).toBe(true);
+	expect(existsSync(cdb)).toBe(true);
+});
+
+test("status names the host and whether its address book exists, without running centrs", () => {
+	const missing = buildHostCdbStatus(env);
+	expect(missing).toEqual({ host: "172.18.0.1", addressBook: cdb, exists: false });
+	expect(formatHostCdbStatus(missing)).toContain("missing");
+	expect(initHostCdb(env, command)).toBe(true);
+	expect(formatHostCdbStatus(buildHostCdbStatus(env))).toEndWith(`${cdb}: present`);
+	const standalone = buildHostCdbStatus({ ...env, T3APP_ROUTEROS_HOST: "[networkRouterIP]" });
+	expect(standalone.host).toBeNull();
+	expect(formatHostCdbStatus(standalone)).toContain("not on RouterOS");
 });
 
 test("a missing key blocks seeding and a lost or wrong key leaves an existing CDB intact", () => {

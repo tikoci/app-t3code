@@ -58,9 +58,11 @@ background() {
 # `install --keep-trying` are its entrypoint-only forms.
 # init: name any ignored legacy T3CODE_* keys, report both selections
 # (warnings go to the container log), relink tool-group payloads already in
-# the home (offline, fast), write the runtime status JSON and seed the
-# RouterOS host in a new Centrs address book. Bounded and never fatal:
-# T3 must start whatever the selections say.
+# the home (offline, fast) and write the runtime status JSON. Bounded and
+# never fatal: T3 must start whatever the selections say.
+# init host-cdb: seed the RouterOS host in a new Centrs address book. In the
+# background, because centrs can take many seconds on the first start after
+# an image pull; a failed seed is tried again at the next start.
 # Then the installs run in the background; T3 does not wait. Tool-group
 # payloads install while missing; provider CLIs (#13) install while missing
 # from PATH (npm into /data/.local, the vendor's installer, or
@@ -73,6 +75,7 @@ background() {
 # install` and `t3app skills install` retry now).
 if [ -x /usr/local/bin/t3app ]; then
 	timeout 40 /usr/local/bin/t3app init || echo "t3app: init failed; continuing" >&2
+	background host-cdb /usr/local/bin/t3app init host-cdb
 	background tool-groups /usr/local/bin/t3app tools install --keep-trying
 	background providers /usr/local/bin/t3app providers install --keep-trying
 	background skills /usr/local/bin/t3app skills update --keep-trying

@@ -42,6 +42,8 @@ describe("entrypoint", () => {
 		expect(ENTRYPOINT).toContain("background tool-groups /usr/local/bin/t3app tools install --keep-trying");
 		expect(ENTRYPOINT).toContain("background skills /usr/local/bin/t3app skills update --keep-trying");
 		expect(ENTRYPOINT).toContain("timeout 40 /usr/local/bin/t3app init");
+		// Never in the foreground: the first centrs run after an image pull is slow.
+		expect(ENTRYPOINT).toContain("background host-cdb /usr/local/bin/t3app init host-cdb");
 	});
 
 	test("the Centrs key default is cleared for legacy settings and standalone startup", () => {

@@ -413,8 +413,9 @@ How the installs behave:
   vendor's endpoint, as it is for a user running that command.
 - **Logs.** All background installs log under `/data/.local/state/t3code/`:
   `providers.log` (the provider installs, including Claude's),
-  `skills.log` ([skills](#skills-t3app_skills)) and `tool-groups.log` (the
-  tool groups). Each start appends; the logs rotate at
+  `skills.log` ([skills](#skills-t3app_skills)), `tool-groups.log` (the
+  tool groups) and `host-cdb.log` (the
+  [RouterOS host's address book](#reach-the-routeros-host-with-centrs)). Each start appends; the logs rotate at
   about 1 MiB and survive image replacement.
 
 Codex also has a second path in T3: **Continue with ChatGPT** downloads

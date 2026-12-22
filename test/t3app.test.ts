@@ -53,7 +53,7 @@ describe("t3app command reference", () => {
 			expect(out).toBe(USAGE);
 			expect(err).toBe("");
 		}
-		for (const argv of [["bogus"], ["help", "extra"], ["status", "--bogus"], ["status", "json"], ["pairing", "a", "b"], ["pairing", "--label"], ["init", "now"], ["bogus", "--help"]]) {
+		for (const argv of [["bogus"], ["help", "extra"], ["status", "--bogus"], ["status", "json"], ["pairing", "a", "b"], ["pairing", "--label"], ["init", "now"], ["init", "host-cdb", "now"], ["bogus", "--help"]]) {
 			const { code, out, err } = await cli(argv);
 			expect(code, argv.join(" ")).toBe(2);
 			expect(out).toBe("");
@@ -147,6 +147,8 @@ describe("t3app status", () => {
 		expect(status.skills.selector).toMatchObject({ variable: "T3APP_SKILLS", raw: "wiresage/routeros-skills@routeros-bgp" });
 		expect(status.skills.selector.tokens).toEqual([expect.objectContaining({ repo: "wiresage/routeros-skills", skill: "routeros-bgp" })]);
 		expect(status.logs.skills).toEndWith("/.local/state/t3code/skills.log");
+		expect(status.logs.hostCdb).toEndWith("/.local/state/t3code/host-cdb.log");
+		expect(status.router).toMatchObject({ host: null });
 	});
 
 	test("text shows every area and the ignored key", async () => {
