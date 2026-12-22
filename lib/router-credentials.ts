@@ -42,11 +42,14 @@ class CentrsFailure extends Error {
 type Run = (args: readonly string[]) => Buffer;
 
 function centrsRunner(env: NodeJS.ProcessEnv, home: string, centrs: readonly string[], timeoutMs: number): Run {
+	const childEnv: NodeJS.ProcessEnv = { ...env, HOME: home };
+	// Empty means unset to centrs, except to `settings get`, which would report it over the settings file.
+	if (!childEnv["CENTRS_CDB_FILE"]) delete childEnv["CENTRS_CDB_FILE"];
 	return (args) => {
 		const what = `centrs ${args.slice(0, 2).join(" ")}`;
 		const result = Bun.spawnSync([...centrs, ...args, "--json"], {
-			cwd: home,
-			env: { ...env, HOME: home },
+			cwd: "/", // Not the home: Bun runs a bunfig.toml preload from its cwd, and status may run as root.
+			env: childEnv,
 			stdin: "ignore",
 			stderr: "pipe",
 			timeout: timeoutMs,
@@ -80,12 +83,14 @@ function cdbSettings(env: NodeJS.ProcessEnv, home: string, run: Run): CdbSetting
 	const skipConfig = /^(1|true|yes|on)$/i.test(env["CENTRS_SKIP_ENV_FILE"]?.trim() ?? "");
 	if (!file && !skipConfig && pathInfo(join(env["XDG_CONFIG_HOME"] || join(home, ".config"), "tikoci", "centrs.env"))) {
 		const out = run(["settings", "get", "CENTRS_CDB_FILE"]).toString();
+		let value: unknown;
 		try {
-			file = JSON.parse(out).data?.value || undefined;
+			value = JSON.parse(out).data.value;
 		} catch {
 			// The parser's message can quote the output, so don't pass it on.
-			throw new CentrsFailure("centrs settings get returned no JSON");
 		}
+		if (value !== null && typeof value !== "string") throw new CentrsFailure("centrs settings get gave an unexpected answer");
+		file = value || undefined;
 	}
 	if (file) return { file, seedSkippedBy: "CENTRS_CDB_FILE" };
 	return { file, seedSkippedBy: env["CENTRS_CDB_PASSWORD"] !== undefined ? "CENTRS_CDB_PASSWORD" : null };

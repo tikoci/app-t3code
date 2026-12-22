@@ -49,7 +49,7 @@ test.skipIf(!image)("the baked Centrs bootstraps and preserves the encrypted hos
 		const result = await start(`if centrs devices list --json 2>/tmp/centrs-error; then exit 1; fi
 jq -e '.error.code == "${code}"' /tmp/centrs-error
 if t3app init host-cdb >/dev/null 2>/tmp/init-error; then exit 1; fi
-grep -F "centrs devices list failed (${code})" /tmp/init-error
+grep -F "centrs devices show failed (${code})" /tmp/init-error
 sha256sum ${cdb}`, ...extraEnv);
 		return result.split("\n").at(-1);
 	};

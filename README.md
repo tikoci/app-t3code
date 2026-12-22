@@ -217,9 +217,10 @@ centrs devices encrypt &&
 
 If a step fails, the file stays so you can try again. Remove it yourself if
 you give up. Encrypting an open address book leaves its old copy beside it as
-`winbox.cdb.bak.<date>`, still in plain text. `centrs devices` ignores a
-`CENTRS_CDB_FILE` set in `centrs.env`; if you use one, add `--cdb-file <path>`
-to both commands.
+`winbox.cdb.bak.<date>`, still in plain text. If you made
+`winbox.cdb` a symlink, or set `CENTRS_CDB_FILE` in `centrs.env`, add
+`--cdb-file <real path>` to both commands: `centrs devices` replaces a symlink
+with a new file, and ignores that setting.
 
 centrs uses these credentials for that address only. Another address, even
 another one of the same router, needs its own record. Keep the account

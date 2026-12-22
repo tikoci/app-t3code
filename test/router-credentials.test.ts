@@ -19,6 +19,7 @@ beforeEach(() => {
 	writeFileSync(
 		cli,
 		`import { existsSync, readFileSync, writeFileSync } from "node:fs";
+if (process.cwd() !== "/") process.exit(3);
 const args = process.argv.slice(2);
 const path = args[args.indexOf("--cdb-file") + 1];
 function fail(code) {
@@ -30,7 +31,7 @@ if (process.env.TEST_CENTRS_HANG) {
   Bun.sleepSync(20_000);
 }
 if (args[0] === "settings") {
-  console.log(process.env.TEST_CENTRS_GARBAGE ?? JSON.stringify({ data: { value: process.env.TEST_CENTRS_CONFIG_CDB ?? null } }));
+  console.log(process.env.TEST_CENTRS_GARBAGE ?? JSON.stringify({ data: { value: process.env.CENTRS_CDB_FILE ?? process.env.TEST_CENTRS_CONFIG_CDB ?? null } }));
 } else if (args[1] === "init") {
   if (!args.includes("--encrypt") || !args.includes("--cdb-password-file")) process.exit(2);
   writeFileSync(path, "unseeded");
@@ -167,8 +168,16 @@ test("status follows a path in the centrs settings file, and says when it cannot
 	const hung = buildHostCdbStatus({ ...configured, TEST_CENTRS_HANG: "yes" }, uid, command, 500);
 	expect(hung).toMatchObject({ addressBook: null, exists: false, error: "centrs settings get timed out after 0.5 s" });
 	expect(formatHostCdbStatus(hung)).toContain("unknown: centrs settings get timed out");
-	const garbage = buildHostCdbStatus({ ...configured, TEST_CENTRS_GARBAGE: "sekrit" }, uid, command);
-	expect(garbage.error).toBe("centrs settings get returned no JSON");
+	for (const answer of ["sekrit", "{}", '{"data":{}}', '{"data":{"value":7}}']) {
+		const odd = buildHostCdbStatus({ ...configured, TEST_CENTRS_GARBAGE: answer }, uid, command);
+		expect(odd, answer).toMatchObject({ addressBook: null, error: "centrs settings get gave an unexpected answer" });
+	}
+	// centrs reads an empty CENTRS_CDB_FILE as unset, so the settings file still counts.
+	const empty = { ...configured, CENTRS_CDB_FILE: "" };
+	expect(buildHostCdbStatus(empty, uid, command)).toMatchObject({ addressBook: custom, seedSkippedBy: "CENTRS_CDB_FILE" });
+	rmSync(cdb);
+	expect(initHostCdb(empty, command)).toBe(true);
+	expect(existsSync(cdb)).toBe(false);
 	expect(buildHostCdbStatus(configured, uid, ["/nonexistent/centrs"]).addressBook).toBeNull();
 });
 
