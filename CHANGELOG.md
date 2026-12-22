@@ -14,6 +14,24 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- Bun 1.5.0 in the image, in place of 1.4.5 (#80). It runs `t3app` and is
+  the `bun`/`bunx` on PATH; CI, the freshness job and `mise.toml` move with it.
+- The `skills` library behind `T3APP_SKILLS` is now 1.12.1 (was 1.11.0;
+  #80). Its new risk-tier audit (prompt, or block on a `CRITICAL` finding)
+  runs only in the `skills` CLI's `add`, `update` and `use`; `t3app skills`
+  uses the library's API, which doesn't run it. Folders, links and
+  `skills.json` ownership are unchanged. Two changes do show:
+  - The library now refuses a skill whose name differs only in case from a
+    key in the global lock (`~/.agents/.skill-lock.json`, for example a
+    stale `Foo` when installing `foo`), with `SKILLS_INSTALL_NAME_COLLISION`.
+    It refuses the whole call, so `t3app skills` then installs that
+    source's skills one at a time: only the clashing skill fails, and
+    `t3app status` shows it with that code. An installed copy of that
+    skill keeps its files and its recorded source and commit.
+  - Clones of private GitHub or GitLab sources over HTTPS now authenticate
+    with `GH_TOKEN`/`GITHUB_TOKEN` (or `GITLAB_TOKEN`) when one is set,
+    through a header scoped to that host (README and `SECURITY.md`).
+
 ## 0.1.17-app.304 — 2026-12-21
 
 `sha-6f4abb3`.

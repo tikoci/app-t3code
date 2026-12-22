@@ -157,6 +157,8 @@ class FakeLibrary {
 	onInstall: (names: readonly string[]) => void = () => {};
 	/** Names whose Claude link the next installs fail to write (the shared copy is written first, as the library does). */
 	failClaude = new Set<string>();
+	/** Names whose install call is refused whole, before anything is written (skills 1.12's lock-key case clash). */
+	collide = new Set<string>();
 	/** Names Claude gets a copy of instead of a link (the library's fallback when linking fails). */
 	copyClaude = new Set<string>();
 	resolved: string[] = [];
@@ -176,6 +178,8 @@ class FakeLibrary {
 				install: async (names) => {
 					this.onInstall(names);
 					this.installs.push([...names]);
+					const clash = names.find((n) => this.collide.has(n));
+					if (clash) throw Object.assign(new Error(`"${clash.toUpperCase()}" and "${clash}" both install to "${clash}".`), { code: "SKILLS_INSTALL_NAME_COLLISION" });
 					const failed: { skill: string; code: string; message: string }[] = [];
 					for (const name of names) {
 						const shared = join(this.dirs.shared, name);
@@ -504,6 +508,64 @@ describe("sync", () => {
 		expect(await sync("tikoci/routeros-skills", "update", e)).toBe(0);
 		expect(slept).toEqual([15_000, 60_000]);
 		expect(content("routeros-mndp")).toBe("tikoci mndp v1");
+	});
+
+	test("a lock-key name clash fails only that skill: the rest of its source installs one by one", async () => {
+		lib.collide.add("routeros-mndp");
+		expect(await sync("tikoci/routeros-skills", "install", { ...env, backoffMs: [] })).toBe(1);
+		const all = lib.installs[0] as string[];
+		expect(all.length).toBeGreaterThan(1);
+		expect(lib.installs.slice(1)).toEqual(all.map((name) => [name]));
+		const states = skillState("tikoci/routeros-skills");
+		expect(states["routeros-mndp"]).toBe("failed");
+		expect(status("tikoci/routeros-skills").skills.find((k) => k.name === "routeros-mndp")).toMatchObject({ state: "failed", code: "SKILLS_INSTALL_NAME_COLLISION" });
+		for (const name of all.filter((n) => n !== "routeros-mndp")) expect(states[name]).toBe("installed");
+		expect(readSkillsState(env.dir).owned["routeros-mndp"]).toBeUndefined();
+	});
+
+	test("a clash refusal on an update keeps the installed skill's record: it wrote nothing", async () => {
+		await sync("tikoci/routeros-skills");
+		const before = readSkillsState(env.dir).owned["routeros-mndp"];
+		expect(before).toBeDefined();
+		lib.sources.set("tikoci/routeros-skills", { commit: "c".repeat(40), skills: { "routeros-firewall": "tikoci fw v2", "routeros-mndp": "tikoci mndp v2" } });
+		lib.collide.add("routeros-mndp");
+		expect(await sync("tikoci/routeros-skills", "update", { ...env, backoffMs: [] })).toBe(1);
+		expect(readSkillsState(env.dir).owned["routeros-mndp"]).toEqual(before as NonNullable<typeof before>);
+		expect(content("routeros-mndp")).toBe("tikoci mndp v1");
+		expect(content("routeros-firewall")).toBe("tikoci fw v2");
+		expect(status("tikoci/routeros-skills").skills.find((k) => k.name === "routeros-mndp")).toMatchObject({ state: "failed", code: "SKILLS_INSTALL_NAME_COLLISION" });
+		// Once the clash is gone, the next update moves it.
+		lib.collide.clear();
+		expect(await sync("tikoci/routeros-skills")).toBe(0);
+		expect(content("routeros-mndp")).toBe("tikoci mndp v2");
+		expect(readSkillsState(env.dir).owned["routeros-mndp"]?.commit).toBe("c".repeat(40));
+	});
+
+	test("each clash retry looks again first: a folder that appears between retries is not written over", async () => {
+		lib.collide.add("routeros-firewall");
+		const pendings: string[][] = [];
+		let foreign = "";
+		lib.onInstall = (names) => {
+			if (names.length !== 1) return;
+			pendings.push(Object.keys(readSkillsState(env.dir).pending?.skills ?? {}));
+			// During the first retry (the clashing skill), someone creates the other skill's folder.
+			if (!foreign) {
+				foreign = (lib.installs[0] as string[]).at(-1) as string;
+				mkdirSync(join(dirs.shared, foreign), { recursive: true });
+				writeFileSync(join(dirs.shared, foreign, "SKILL.md"), "mine");
+			}
+		};
+		expect(await sync("tikoci/routeros-skills", "install", { ...env, backoffMs: [] })).toBe(1);
+		expect(lib.installs).toEqual([["routeros-firewall", "routeros-mndp"], ["routeros-firewall"]]);
+		expect(foreign).toBe("routeros-mndp");
+		expect(skillState("tikoci/routeros-skills")["routeros-firewall"]).toBe("failed");
+		// Only that call's skill is pending while it runs, and nothing is left pending.
+		expect(pendings.every((names, i) => names.length === 1 && names[0] === lib.installs[i + 1]?.[0])).toBe(true);
+		expect(readSkillsState(env.dir).pending).toBeUndefined();
+		expect(lib.installs.slice(1).flat()).not.toContain(foreign);
+		expect(skillState("tikoci/routeros-skills")[foreign]).toBe("skipped");
+		expect(readFileSync(join(dirs.shared, foreign, "SKILL.md"), "utf8")).toBe("mine");
+		expect(readSkillsState(env.dir).owned[foreign]).toBeUndefined();
 	});
 
 	test("an install that fails partway is ours and is installed again next time, not orphaned", async () => {

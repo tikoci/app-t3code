@@ -733,15 +733,16 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 				}
 			}
 		}
-		// Install the winners, one call per source.
-		for (const group of groups) {
-			const handle = handles.get(group.source);
-			// Look again just before writing: an earlier source's install takes
-			// time, and a folder that appeared meanwhile (not ours) or an edit
-			// to one of ours must not be written over. The library clears a
-			// destination unconditionally, so this check is the last guard.
+		// Install the winners, one call per source. Each call, including each
+		// retry below, looks again just before writing: an earlier install
+		// takes time, and a folder that appeared meanwhile (not ours) or an
+		// edit to one of ours must not be written over. The library clears a
+		// destination unconditionally, so this check is the last guard.
+		// Returns the planned skills when the library refused the whole call
+		// for a name clash (nothing written), so the caller can retry them.
+		const installCall = async (handle: ResolvedSource, source: string, candidates: readonly PlannedSkill[], retry: boolean): Promise<PlannedSkill[] | null> => {
 			const planned: PlannedSkill[] = [];
-			for (const p of plan.skills.filter((p) => p.action === "install" && group.tokens.includes(p.token))) {
+			for (const p of candidates) {
 				const owned = state.owned[p.name];
 				const on = diskState(p.name, env.dirs, owned?.claudeHash);
 				if (!owned && (on.shared !== "absent" || on.claude !== "absent")) record({ ...p, detail: "not ours: a folder by that name appeared during this run" }, "skipped");
@@ -749,14 +750,24 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 				else planned.push(p);
 			}
 			const names = planned.map((p) => p.name);
-			if (!handle || names.length === 0) continue;
-			env.log(`${group.source}: installing ${names.join(" ")}`);
+			if (names.length === 0) return null;
+			env.log(`${source}: installing ${names.join(" ")}${retry ? " (one by one after a name clash)" : ""}`);
 			state.pending = { runId: run.id, at: new Date().toISOString(), skills: Object.fromEntries(planned.map((p) => [p.name, { token: p.token.token, source: p.token.source, commit: p.commit }])) };
 			writeSkillsState(env.dir, state);
 			let outcome: InstallOutcome;
+			// skills 1.12 refuses a whole call, before writing anything, when one
+			// name clashes with a global lock key of another case ("Foo" vs "foo").
+			let refused = false;
 			try {
 				outcome = await handle.install(names);
 			} catch (error) {
+				refused = errorCode(error) === "SKILLS_INSTALL_NAME_COLLISION";
+				// Retry one skill per call so only the clashing skill fails.
+				if (refused && names.length > 1) {
+					delete state.pending;
+					writeSkillsState(env.dir, state);
+					return planned;
+				}
 				const failure = describeFailure(error);
 				outcome = { installed: [], failed: names.map((skill) => ({ skill, code: failure.code ?? "INSTALL_FAILED", message: failure.error })) };
 			}
@@ -771,8 +782,10 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 					// Whatever the library wrote before failing is ours: own it as
 					// incomplete, with what each target holds now, so the next run
 					// installs it again instead of finding a folder without a record
-					// (not ours) or one whose hash moved (modified).
-					if (on.shared !== "absent" || on.claude !== "absent") state.owned[p.name] = ownRecord(state, p, on, true);
+					// (not ours) or one whose hash moved (modified). A refusal wrote
+					// nothing: what is there is still the last install, and its
+					// record (source, commit) stays as it was.
+					if (!refused && (on.shared !== "absent" || on.claude !== "absent")) state.owned[p.name] = ownRecord(state, p, on, true);
 					continue;
 				}
 				state.owned[p.name] = ownRecord(state, p, on, false);
@@ -780,6 +793,13 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 			}
 			delete state.pending;
 			writeSkillsState(env.dir, state);
+			return null;
+		};
+		for (const group of groups) {
+			const handle = handles.get(group.source);
+			if (!handle) continue;
+			const refused = await installCall(handle, group.source, plan.skills.filter((p) => p.action === "install" && group.tokens.includes(p.token)), false);
+			for (const p of refused ?? []) await installCall(handle, group.source, [p], true);
 		}
 		for (const clash of plan.clashes) env.log(`${clash.name}: from ${clash.winner.token}; ${clash.token.token} also has it (earlier token wins)`);
 		const counts = countResults(run);

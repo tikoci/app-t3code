@@ -264,7 +264,8 @@ reference. Every area follows these rules:
 
 ## Conventions
 
-- Bun + TypeScript only. Bun 1.4.x (matches quickchr pin).
+- Bun + TypeScript only. Bun 1.5.x: the Dockerfile's `BUN_VER`, which
+  every setup-bun step and `mise.toml` match (a test checks).
 - RouterOS is driven via `@tikoci/centrs@next` (CLI) in tests; CHR VMs are
   booted with `@tikoci/quickchr@next` (library). Both float on `next` on
   purpose: if a helper breaks, report it to the sister project.

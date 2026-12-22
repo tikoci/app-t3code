@@ -504,10 +504,19 @@ How the imports behave:
   installs and updates nothing (which token wins a name is known only when
   every repository resolved), and the background run retries for about a
   day, like the provider installs.
-- **Rate limits.** The library uses `GH_TOKEN` or `GITHUB_TOKEN` when set;
+- **Rate limits and tokens.** The library uses `GH_TOKEN` or `GITHUB_TOKEN`
+  when set, for GitHub's API and (since skills 1.12) as the credential for
+  its HTTPS git clones from github.com, so private repositories work too;
   otherwise GitHub allows 60 anonymous requests an hour per address, and a
   start makes one per repository. A rate-limit failure says so in
   `t3app skills status`.
+- **Name clashes in the global lock.** The library refuses a skill whose
+  name differs only in case from an entry in `~/.agents/.skill-lock.json`
+  (left by an `npx skills` install, say), with
+  `SKILLS_INSTALL_NAME_COLLISION`. Only that skill fails; the rest of its
+  repository installs, and an installed copy stays as it was. Remove the
+  stale entry (`npx skills remove -g <Name> -y`, with the case the error
+  shows) and run `t3app skills update`.
 - **Telemetry off.** The import turns off the library's usage telemetry.
   An `npx skills` you run yourself follows its own defaults.
 
@@ -1241,7 +1250,7 @@ open work.
 
 ### Bun and RouterOS tools for agents
 
-The image includes [Bun 1.4.5](https://bun.sh/docs/installation), `bunx`, and
+The image includes [Bun 1.5.0](https://bun.sh/docs/installation), `bunx`, and
 global installations of:
 
 - [`@tikoci/quickchr@next` — README](https://github.com/tikoci/quickchr/blob/main/README.md): create disposable RouterOS CHR labs. QEMU for x86 and ARM64, `qemu-img`, and the firmware come with the `labs` group, not the image.

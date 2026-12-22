@@ -2,7 +2,7 @@
 # the linters to ci.yml's HADOLINT_VER, SHELLCHECK_VER and ACTIONLINT_VER
 # (test/app-yaml.test.ts "dev tool pins" keeps them equal). `mise install`.
 [tools]
-bun = "1.4.5"
+bun = "1.5.0"
 hadolint = "2.17.0"
 shellcheck = "0.12.0"
 actionlint = "1.7.12"
