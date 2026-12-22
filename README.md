@@ -185,17 +185,35 @@ to find the address. Pass it as the positional target in
 `centrs retrieve <address> /system/identity`. The appropriate RouterOS
 management service must be reachable from the container.
 
-Startup seeds the address without credentials by default. In the
-container terminal, import the password into that host record from a
-private file. You can use a file delivered by a T3 secret request.
-Replace the example address, account and file path.
+Startup creates the address book in the background, so on a slow disk it
+can appear a little after T3 does. `t3app status` shows the host address
+and whether the address book exists; the log is
+`/data/.local/state/t3code/host-cdb.log`.
 
-```sh
-centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /path/to/router-password
+The address is seeded without credentials by default. The RouterOS account
+you give the agent decides what it can do, so make one for it. This one can
+read and nothing else (REST needs the `api` policy too), and only from the
+app's network. In a RouterOS admin terminal, with your own password and the
+network of the address above:
+
+```routeros
+/user/group/add name=t3-agent policy=read,api,rest-api
+/user/add name=t3-agent group=t3-agent address=172.18.0.0/24 password="<password>"
 ```
 
-Remove the temporary password file after a successful import. Keep the
-account password separate from the CDB key. For a disposable quickchr lab
+Then, in the container terminal, import the password into the host record
+from a private file, and remove the file. You can use a file delivered by a
+T3 secret request. For one you write yourself, `/dev/shm` is in memory;
+`/tmp` is on the app disk. Replace the example address and file path.
+
+```sh
+centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /dev/shm/router-password
+rm /dev/shm/router-password
+```
+
+centrs uses these credentials for that address only. Another address, even
+another one of the same router, needs its own record. Keep the account
+password separate from the CDB key. For a disposable quickchr lab
 with passwordless `admin`, set `T3APP_ROUTEROS_LAB_ADMIN=yes` before
 first start, or use `centrs devices set 172.18.0.1 --user admin` after
 startup, with the actual host address. Preserve

@@ -22,6 +22,8 @@ gives them their `-app.<N>` heading.
   `/data/.local/state/t3code/host-cdb.log`, and `t3app status` (also
   `--json`, as `router`) shows the host address and whether the address
   book exists.
+- README: the read-only RouterOS account to give the agent, and where to
+  put its password while importing it (#47).
 
 ## 0.1.17-app.312 — 2026-12-21
 
