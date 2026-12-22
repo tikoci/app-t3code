@@ -828,11 +828,11 @@ Tools changed or moved because of privileges, not size:
 
 #### Tools ↔ RouterOS map
 
-To find which tool goes with a RouterOS feature, ask an agent: every home
-has the
+To find which tool goes with a RouterOS feature, ask an agent. The default
+`T3APP_SKILLS` imports the
 [`routeros-linux-tools`](https://github.com/tikoci/routeros-skills/tree/main/routeros-linux-tools)
-skill through the default `T3APP_SKILLS`
-(`~/.agents/skills/routeros-linux-tools`). Start from a RouterOS feature.
+skill into `~/.agents/skills/routeros-linux-tools` at each start, once the
+background import succeeds (`t3app status` shows it). Start from a RouterOS feature.
 For each one the skill gives the Linux tool, the RouterOS side to set,
 both sides' commands, what shows it worked, and how far a lab run backs it.
 It was written from this image's lab runs.
@@ -847,16 +847,19 @@ does.
 
 | Group | Tools | RouterOS features | Runs as in the app |
 |---|---|---|---|
-| core | `centrs` | `/ip/service` (API, REST, SSH), MAC-Telnet, MNDP (`centrs discover`), `/tool/bandwidth-server` and `-test` (`centrs btest`) | `node` |
+| core | `centrs`; a `python3` MNDP announcement | `/ip/service` (API and REST; SSH takes keys only, and a key login was not tried), MAC-Telnet (the host only, L2), MNDP (`centrs discover`; the host lists the container), `/tool/bandwidth-server` and `-test` (`centrs btest`) | `node` |
 | core | `dig`, `snmpwalk`/`snmpget`, `radtest`/`radclient`, `mosquitto_pub`/`_sub`, `curl`, `socat`, `python3 -m http.server` | `/ip/dns`, `/snmp`, `/user-manager`, `/radius/incoming`, `/iot/mqtt`, WebFig, remote syslog, `/tool/fetch` | `node`; root for an SNMP trap listener on 162 |
 | core | `ping`, `traceroute -I`/`-T`, `mtr`; `python3` raw frames | ICMP; sending LLDP, a PPPoE PADI | root; `mtr` as `node` |
-| core | `ip link`, `tc` | `/interface/vxlan`; `/queue` | root |
+| core | `ip link` | `/interface/vxlan` | root |
 | `capture` | `tcpdump`, `tshark`, `nfcapd`/`nfdump` | `/ip/neighbor` (seeing LLDP, CDP), SNMP trap decode, `/tool/sniffer` TZSP streaming, `/ip/traffic-flow` | `node`; live capture as root |
 | `routing` | BIRD | `/routing/bgp`; `/routing/ospf` | `node` for BGP; root for OSPF, to listen on 179 or to install routes |
 | `routing` | `arping`, `arp-scan`, `ndisc6`/`rdisc6`, `nmap` | ARP, IPv6 ND, `/ip/dhcp-server` (discover), SYN scans | root |
-| `vpn` | `openvpn`, `charon`/`swanctl`, `wg`, `zerotier-one`/`zerotier-cli` | `/interface/ovpn-*`, `/ip/ipsec`, `/interface/wireguard`, `/zerotier` | root; `openvpn` as `node` on a tun root made for it |
-| a `labs` guest you provision | `pppd`, `sstpc`, `xl2tpd`, `pppoe`, `lldpd` | PPP servers (SSTP, L2TP, PPPoE), sending LLDP from a daemon | root in the guest; the app has no `/dev/ppp` |
-| none | — | `/interface/gre`, `ipip`, `6to4`, `vlan`, `l2tp-ether`, `eoip`; kernel WireGuard | not in the container's kernel (EoIP has no Linux driver) |
+| `vpn` | `openvpn`, `charon`/`swanctl` | `/interface/ovpn-server` (as client), `/interface/ovpn-client` (as server), `/ip/ipsec` | root; the `openvpn` client also as `node` on a tun root made for it |
+| `vpn` | `wg` | `/interface/wireguard` keys | `node`; a peer needs a user-space WireGuard (below) |
+| `vpn` | `zerotier-one`/`zerotier-cli` | `/zerotier`: the daemon came online and made its tap; a network with RouterOS not tried | root |
+| a `labs` guest you provision | `pppd`, `sstpc`, `xl2tpd`, `pppoe`, `lldpd` | PPP sessions with `/interface/sstp-server`, `l2tp-server`, `pppoe-server` and `pptp-server` (none tried), sending LLDP from a daemon | root in the guest; the app has no `/dev/ppp` |
+| core | `ip link`, `ip l2tp` | `/interface/gre`, `ipip`, `6to4`, `vlan`, `l2tp-ether`; kernel WireGuard | none: not in the container's kernel |
+| none | — | `/interface/eoip` | none: no Linux driver; not tried |
 
 What's particular to this image:
 
@@ -867,13 +870,15 @@ What's particular to this image:
 - `charon` has no wrapper. On RouterOS it ran as root with its libraries
   preloaded by hand (the `ipsec` step of the lab's
   [`tier-a-ctr.sh`](docs/research/2026-12-routeros-container-lab/tier-a-ctr.sh)).
-- No user-space WireGuard (`wireguard-go`) and no MQTT broker ship
-  (`uvx --from amqtt amqtt` runs one).
+- No user-space WireGuard ships. A `wireguard-go` brought in by hand
+  peered with RouterOS as root, with the NAT accept rule in place.
+- No MQTT broker ships (`uvx --from amqtt amqtt` runs one).
 - `centrs btest server` over TCP needs `connection-count=1` on the router
   ([centrs#653](https://github.com/tikoci/centrs/issues/653)). The image's
   centrs has no RoMON.
-- `tc` accepted only the `pfifo` root qdisc of those tried (no `netem`,
-  `tbf` or `htb`), so shape with RouterOS queues.
+- `tc` in the container (root) accepted only the `pfifo` root qdisc of
+  those tried (no `netem`, `tbf` or `htb`). To shape, delay or drop
+  traffic, use RouterOS `/queue` instead.
 
 Rows not tried yet (WireGuard through the masquerade, RouterOS dialling the
 container for IPsec or WireGuard, OpenVPN TAP, a ZeroTier network with
