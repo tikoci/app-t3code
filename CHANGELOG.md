@@ -26,10 +26,11 @@ gives them their `-app.<N>` heading.
     stale `Foo` when installing `foo`), with `SKILLS_INSTALL_NAME_COLLISION`.
     It refuses the whole call, so `t3app skills` then installs that
     source's skills one at a time: only the clashing skill fails, and
-    `t3app status` shows it with that code.
+    `t3app status` shows it with that code. An installed copy of that
+    skill keeps its files and its recorded source and commit.
   - Clones of private GitHub or GitLab sources over HTTPS now authenticate
     with `GH_TOKEN`/`GITHUB_TOKEN` (or `GITLAB_TOKEN`) when one is set,
-    through a header scoped to that host.
+    through a header scoped to that host (README and `SECURITY.md`).
 
 ## 0.1.17-app.304 — 2026-12-21
 

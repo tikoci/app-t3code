@@ -755,13 +755,15 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 			state.pending = { runId: run.id, at: new Date().toISOString(), skills: Object.fromEntries(planned.map((p) => [p.name, { token: p.token.token, source: p.token.source, commit: p.commit }])) };
 			writeSkillsState(env.dir, state);
 			let outcome: InstallOutcome;
+			// skills 1.12 refuses a whole call, before writing anything, when one
+			// name clashes with a global lock key of another case ("Foo" vs "foo").
+			let refused = false;
 			try {
 				outcome = await handle.install(names);
 			} catch (error) {
-				// skills 1.12 refuses a whole call, before writing anything, when one
-				// name clashes with a global lock key of another case ("Foo" vs
-				// "foo"). Retry one skill per call so only that skill fails.
-				if (errorCode(error) === "SKILLS_INSTALL_NAME_COLLISION" && names.length > 1) {
+				refused = errorCode(error) === "SKILLS_INSTALL_NAME_COLLISION";
+				// Retry one skill per call so only the clashing skill fails.
+				if (refused && names.length > 1) {
 					delete state.pending;
 					writeSkillsState(env.dir, state);
 					return planned;
@@ -780,8 +782,10 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 					// Whatever the library wrote before failing is ours: own it as
 					// incomplete, with what each target holds now, so the next run
 					// installs it again instead of finding a folder without a record
-					// (not ours) or one whose hash moved (modified).
-					if (on.shared !== "absent" || on.claude !== "absent") state.owned[p.name] = ownRecord(state, p, on, true);
+					// (not ours) or one whose hash moved (modified). A refusal wrote
+					// nothing: what is there is still the last install, and its
+					// record (source, commit) stays as it was.
+					if (!refused && (on.shared !== "absent" || on.claude !== "absent")) state.owned[p.name] = ownRecord(state, p, on, true);
 					continue;
 				}
 				state.owned[p.name] = ownRecord(state, p, on, false);

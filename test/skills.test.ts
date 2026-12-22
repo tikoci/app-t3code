@@ -523,6 +523,24 @@ describe("sync", () => {
 		expect(readSkillsState(env.dir).owned["routeros-mndp"]).toBeUndefined();
 	});
 
+	test("a clash refusal on an update keeps the installed skill's record: it wrote nothing", async () => {
+		await sync("tikoci/routeros-skills");
+		const before = readSkillsState(env.dir).owned["routeros-mndp"];
+		expect(before).toBeDefined();
+		lib.sources.set("tikoci/routeros-skills", { commit: "c".repeat(40), skills: { "routeros-firewall": "tikoci fw v2", "routeros-mndp": "tikoci mndp v2" } });
+		lib.collide.add("routeros-mndp");
+		expect(await sync("tikoci/routeros-skills", "update", { ...env, backoffMs: [] })).toBe(1);
+		expect(readSkillsState(env.dir).owned["routeros-mndp"]).toEqual(before as NonNullable<typeof before>);
+		expect(content("routeros-mndp")).toBe("tikoci mndp v1");
+		expect(content("routeros-firewall")).toBe("tikoci fw v2");
+		expect(status("tikoci/routeros-skills").skills.find((k) => k.name === "routeros-mndp")).toMatchObject({ state: "failed", code: "SKILLS_INSTALL_NAME_COLLISION" });
+		// Once the clash is gone, the next update moves it.
+		lib.collide.clear();
+		expect(await sync("tikoci/routeros-skills")).toBe(0);
+		expect(content("routeros-mndp")).toBe("tikoci mndp v2");
+		expect(readSkillsState(env.dir).owned["routeros-mndp"]?.commit).toBe("c".repeat(40));
+	});
+
 	test("each clash retry looks again first: a folder that appears between retries is not written over", async () => {
 		lib.collide.add("routeros-firewall");
 		const pendings: string[][] = [];

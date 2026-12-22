@@ -161,6 +161,13 @@ The image's skill imports pass `telemetry: false` on every call and run with
 `DO_NOT_TRACK=1`. An `npx skills` command you run yourself follows that
 tool's own defaults (set `DO_NOT_TRACK=1` to turn it off).
 
+A `GH_TOKEN` or `GITHUB_TOKEN` in the container's environment is used by
+skill imports for GitHub's API and, since skills 1.12, as the credential
+for their git clones from github.com: the library adds it as an HTTP
+header scoped to that host, not to one repository. Give such a token only
+the repositories the container should read, or leave it out of the
+container's environment if skill imports shouldn't use it.
+
 ## Build and CI
 
 - Images are built by GitHub Actions and published to
