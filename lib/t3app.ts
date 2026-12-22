@@ -5,7 +5,7 @@
 // new binaries. AGENTS.md "CLI conventions" has the rules every area follows.
 // The image copies lib/ to /usr/local/lib/t3app/ and bin/t3app runs this file.
 import { buildProviderStatus, formatProviderStatus, installLogPath as providersLog, PROVIDERS_ENV, main as providersMain } from "./providers.ts";
-import { initHostCdb } from "./router-credentials.ts";
+import { buildHostCdbStatus, formatHostCdbStatus, hostCdbLogPath, initHostCdb } from "./router-credentials.ts";
 import { helpRequest } from "./runtime.ts";
 import { buildSkillsStatus, formatSkillsStatus, SKILLS_ENV, installLogPath as skillsLog, main as skillsMain } from "./skills.ts";
 import { SELECTOR_ENV } from "./tool-catalog.ts";
@@ -48,6 +48,7 @@ Commands
   status [--json]
       Tool groups, provider CLIs and skills in one report: each selection,
       what is ready, installing or failed, and where the installers log.
+      On RouterOS, also the host address and the centrs address book.
       Read-only. --json is the form for agents and scripts.
   tools <status|install|prune|groups>
       Optional tool groups (${SELECTOR_ENV}). "t3app tools help" has the details.
@@ -92,9 +93,10 @@ function status(rest: string[]): number {
 	const providers = buildProviderStatus(process.env[PROVIDERS_ENV]);
 	const skills = buildSkillsStatus(process.env[SKILLS_ENV]);
 	const ignoredEnv = ignoredLegacyEnv();
-	const logs = { tools: toolsLog(), toolPayloads: `${defaultRoot()}/install.log`, providers: providersLog(), skills: skillsLog() };
+	const logs = { tools: toolsLog(), toolPayloads: `${defaultRoot()}/install.log`, providers: providersLog(), skills: skillsLog(), hostCdb: hostCdbLogPath() };
+	const router = buildHostCdbStatus();
 	if (rest.includes("--json")) {
-		process.stdout.write(`${JSON.stringify({ schemaVersion: 1, generatedAt: tools.generatedAt, tools, providers, skills, ignoredEnv, logs }, null, 2)}\n`);
+		process.stdout.write(`${JSON.stringify({ schemaVersion: 1, generatedAt: tools.generatedAt, tools, providers, skills, router, ignoredEnv, logs }, null, 2)}\n`);
 		return 0;
 	}
 	const legacy = legacyEnvLine();
@@ -109,7 +111,10 @@ function status(rest: string[]): number {
 			"== skills (t3app skills help; every skill: t3app skills status)",
 			formatSkillsStatus(skills, false).trimEnd(),
 			"",
-			`logs: ${logs.tools}, ${logs.providers}, ${logs.skills}; payload installs: ${logs.toolPayloads}`,
+			"== router",
+			formatHostCdbStatus(router),
+			"",
+			`logs: ${logs.tools}, ${logs.providers}, ${logs.skills}, ${logs.hostCdb}; payload installs: ${logs.toolPayloads}`,
 			...(legacy ? [legacy] : []),
 			"",
 		].join("\n"),
@@ -135,18 +140,18 @@ function pairing(rest: string[]): number {
 /**
  * Internal (the entrypoint): name ignored legacy keys, then each area's
  * startup hook. Bounded and never fatal, because T3 must start.
+ * `init host-cdb` is the separate background run that seeds the RouterOS host.
  */
 async function init(rest: string[]): Promise<number> {
+	// A root shell must never seed a root-owned CDB.
+	if (rest.length === 1 && rest[0] === "host-cdb") return process.getuid?.() === 0 || initHostCdb() ? 0 : 1;
 	if (rest.length > 0) return usageError();
 	const legacy = legacyEnvLine();
 	if (legacy) console.error(legacy);
-	// Seed before tool relinking so it has time within the entrypoint's budget.
-	// A root shell must never seed a root-owned CDB.
-	const credentialsReady = process.getuid?.() === 0 || initHostCdb();
 	await providersMain(["init"]);
 	await skillsMain(["init"]);
 	await toolsMain(["init"]);
-	return credentialsReady ? 0 : 1;
+	return 0;
 }
 
 /** The t3app CLI; returns the process exit code. */

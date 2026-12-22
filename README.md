@@ -185,23 +185,54 @@ to find the address. Pass it as the positional target in
 `centrs retrieve <address> /system/identity`. The appropriate RouterOS
 management service must be reachable from the container.
 
-Startup seeds the address without credentials by default. In the
-container terminal, import the password into that host record from a
-private file. You can use a file delivered by a T3 secret request.
-Replace the example address, account and file path.
+Startup creates the address book in the background, so on a slow disk it
+can appear a little after T3 does. `t3app status` shows the host address
+and whether the address book exists; the log is
+`/data/.local/state/t3code/host-cdb.log`.
 
-```sh
-centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /path/to/router-password
+The address is seeded without credentials by default. The RouterOS account
+you give the agent decides what it can do, so make one for it. This one can
+read and nothing else (REST needs the `api` policy too), and only from the
+app's network. In a RouterOS admin terminal, with your own password and the
+network of the address above:
+
+```routeros
+/user/group/add name=t3-agent policy=read,api,rest-api
+/user/add name=t3-agent group=t3-agent address=172.18.0.0/24 password="<password>"
 ```
 
-Remove the temporary password file after a successful import. Keep the
-account password separate from the CDB key. For a disposable quickchr lab
+Then, in the container terminal, import the password into the host record
+from a private file, and remove the file once that worked. You can use a file delivered by a
+T3 secret request. For one you write yourself, `/dev/shm` is in memory;
+`/tmp` is on the app disk. `centrs devices encrypt` does nothing to the
+address book startup creates, which is already encrypted. An unencrypted one
+you brought yourself would store the password as plain text, so this encrypts
+it with the app's CDB key first. Replace the example address and file path.
+
+```sh
+centrs devices encrypt &&
+  centrs devices set 172.18.0.1 --user t3-agent --password-stdin < /dev/shm/router-password &&
+  rm /dev/shm/router-password
+```
+
+If a step fails, the file stays so you can try again. Remove it yourself if
+you give up. Encrypting an open address book leaves its old copy beside it as
+`winbox.cdb.bak.<date>`, still in plain text. If you made
+`winbox.cdb` a symlink, or set `CENTRS_CDB_FILE` in `centrs.env`, add
+`--cdb-file <real path>` to both commands: `centrs devices` replaces a symlink
+with a new file, and ignores that setting.
+
+centrs uses these credentials for that address only. Another address, even
+another one of the same router, needs its own record. Keep the account
+password separate from the CDB key. For a disposable quickchr lab
 with passwordless `admin`, set `T3APP_ROUTEROS_LAB_ADMIN=yes` before
 first start, or use `centrs devices set 172.18.0.1 --user admin` after
 startup, with the actual host address. Preserve
 `T3APP_ROUTEROS_HOST=[networkRouterIP]` if replacing the full app
-environment list. An existing address book stays in place. Edit it with
-Centrs when the host address or account changes.
+environment list. An existing address book stays in place, including one
+that a `centrs devices add` creates before startup gets to it. If it has no
+record for the host address, each start says so in `host-cdb.log`. Edit it
+with Centrs when the host address or account changes.
 
 An image-only `/app/update` keeps existing installations usable. To add
 automatic seeding to an install with the older YAML, follow the
@@ -413,8 +444,9 @@ How the installs behave:
   vendor's endpoint, as it is for a user running that command.
 - **Logs.** All background installs log under `/data/.local/state/t3code/`:
   `providers.log` (the provider installs, including Claude's),
-  `skills.log` ([skills](#skills-t3app_skills)) and `tool-groups.log` (the
-  tool groups). Each start appends; the logs rotate at
+  `skills.log` ([skills](#skills-t3app_skills)), `tool-groups.log` (the
+  tool groups) and `host-cdb.log` (the
+  [RouterOS host's address book](#reach-the-routeros-host-with-centrs)). Each start appends; the logs rotate at
   about 1 MiB and survive image replacement.
 
 Codex also has a second path in T3: **Continue with ChatGPT** downloads

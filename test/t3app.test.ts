@@ -53,7 +53,7 @@ describe("t3app command reference", () => {
 			expect(out).toBe(USAGE);
 			expect(err).toBe("");
 		}
-		for (const argv of [["bogus"], ["help", "extra"], ["status", "--bogus"], ["status", "json"], ["pairing", "a", "b"], ["pairing", "--label"], ["init", "now"], ["bogus", "--help"]]) {
+		for (const argv of [["bogus"], ["help", "extra"], ["status", "--bogus"], ["status", "json"], ["pairing", "a", "b"], ["pairing", "--label"], ["init", "now"], ["init", "host-cdb", "now"], ["bogus", "--help"]]) {
 			const { code, out, err } = await cli(argv);
 			expect(code, argv.join(" ")).toBe(2);
 			expect(out).toBe("");
@@ -122,7 +122,9 @@ describe("legacy T3CODE_* keys", () => {
 describe("t3app status", () => {
 	let saved: Record<string, string | undefined>;
 	beforeEach(() => {
-		saved = { T3APP_TOOL_GROUPS: process.env["T3APP_TOOL_GROUPS"], T3APP_PROVIDERS: process.env["T3APP_PROVIDERS"], T3APP_SKILLS: process.env["T3APP_SKILLS"], T3CODE_PROVIDERS: process.env["T3CODE_PROVIDERS"] };
+		const keys = ["T3APP_TOOL_GROUPS", "T3APP_PROVIDERS", "T3APP_SKILLS", "T3CODE_PROVIDERS", "T3APP_ROUTEROS_HOST"];
+		saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+		delete process.env["T3APP_ROUTEROS_HOST"];
 	});
 	afterEach(() => {
 		for (const [key, value] of Object.entries(saved)) {
@@ -147,6 +149,8 @@ describe("t3app status", () => {
 		expect(status.skills.selector).toMatchObject({ variable: "T3APP_SKILLS", raw: "wiresage/routeros-skills@routeros-bgp" });
 		expect(status.skills.selector.tokens).toEqual([expect.objectContaining({ repo: "wiresage/routeros-skills", skill: "routeros-bgp" })]);
 		expect(status.logs.skills).toEndWith("/.local/state/t3code/skills.log");
+		expect(status.logs.hostCdb).toEndWith("/.local/state/t3code/host-cdb.log");
+		expect(status.router).toMatchObject({ host: null });
 	});
 
 	test("text shows every area and the ignored key", async () => {

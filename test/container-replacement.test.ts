@@ -38,15 +38,18 @@ test.skipIf(!image)("the baked Centrs bootstraps and preserves the encrypted hos
 	];
 	const mount = ["--mount", `type=bind,src=${fixtures},dst=/run/secrets,readonly`];
 	const cdb = "/data/.config/tikoci/winbox.cdb";
+	// The entrypoint seeds in the background, then execs this shell, which
+	// keeps those children: let them finish before the script looks.
+	const settled = `for ((i = 0; i < 600; i++)); do read -r kids < /proc/$$/task/$$/children || true; [ -n "$kids" ] || break; sleep 0.1; done; test -z "$kids"\n`;
 	const start = (script: string, ...extraEnv: string[]) => docker(
 		"run", "--rm", "--network", "none", "--volume", `${volume}:/data`, ...env, ...mount,
-		...extraEnv.flatMap((entry) => ["--env", entry]), image as string, "bash", "-o", "pipefail", "-ec", script,
+		...extraEnv.flatMap((entry) => ["--env", entry]), image as string, "bash", "-o", "pipefail", "-ec", settled + script,
 	);
 	const checkKey = async (code: string, ...extraEnv: string[]) => {
 		const result = await start(`if centrs devices list --json 2>/tmp/centrs-error; then exit 1; fi
 jq -e '.error.code == "${code}"' /tmp/centrs-error
-if t3app init >/dev/null 2>/tmp/init-error; then exit 1; fi
-grep -F "centrs devices list failed (${code})" /tmp/init-error
+if t3app init host-cdb >/dev/null 2>/tmp/init-error; then exit 1; fi
+grep -F "centrs devices show failed (${code})" /tmp/init-error
 sha256sum ${cdb}`, ...extraEnv);
 		return result.split("\n").at(-1);
 	};
@@ -76,7 +79,7 @@ sha256sum ${cdb}`);
 		expect(restored.split("\n").at(-1)).toBe(fingerprint);
 		const linked = await start(`mv ${cdb} ${cdb}.linked
 ln -s winbox.cdb.linked ${cdb}
-t3app init
+t3app init host-cdb
 test -L ${cdb}
 sha256sum ${cdb}`);
 		expect(linked.split("\n").at(-1)).toBe(fingerprint);
@@ -360,6 +363,7 @@ test.skipIf(!image)(
 			expect(combined.skills.tokens[0]).toMatchObject({ state: "resolved" });
 			expect(combined.providers.providers.find((p: { token: string }) => p.token === "codex")).toMatchObject({ state: "ready" });
 			expect(combined.ignoredEnv).toEqual([]);
+			expect(combined.router).toEqual({ host: null, addressBook: "/data/.config/tikoci/winbox.cdb", exists: false, seedSkippedBy: null });
 			expect(Bun.spawnSync(["docker", "exec", name, "t3app", "tools", "install", "now"]).exitCode).toBe(2);
 			// Root (`/container/shell user=root`): tool commands switch to node, so
 			// nothing in the home becomes root-owned; providers install refuses.

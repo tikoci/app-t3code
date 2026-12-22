@@ -14,6 +14,18 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- The RouterOS host's centrs address book is now created in the background
+  (#47). It used to run before T3 started, with 8 s per `centrs` call, so a
+  slow or busy disk could leave a new install without an address book until
+  the next restart, and the only message was in the container log. Now each
+  call gets two minutes, T3 doesn't wait for it, the run logs to
+  `/data/.local/state/t3code/host-cdb.log`, and `t3app status` (also
+  `--json`, as `router`) shows the host address and whether the address
+  book exists. The log also names an existing address book that has no
+  record for the host.
+- README: the read-only RouterOS account to give the agent, and where to
+  put its password while importing it (#47).
+
 ## 0.1.17-app.312 — 2026-12-21
 
 `sha-1ddf227`.
