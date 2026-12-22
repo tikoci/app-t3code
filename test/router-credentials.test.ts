@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildHostCdbStatus, formatHostCdbStatus, initHostCdb } from "../lib/router-credentials.ts";
@@ -19,7 +19,7 @@ beforeEach(() => {
 	writeFileSync(
 		cli,
 		`import { existsSync, readFileSync, writeFileSync } from "node:fs";
-if (process.cwd() !== "/") process.exit(3);
+if (process.env.TEST_CENTRS_CWD) writeFileSync(process.env.TEST_CENTRS_CWD, process.cwd());
 const args = process.argv.slice(2);
 const path = args[args.indexOf("--cdb-file") + 1];
 function fail(code) {
@@ -153,6 +153,18 @@ test("status reports the operator's own address book, and that startup does not 
 	const byPassword = buildHostCdbStatus({ ...env, CENTRS_CDB_PASSWORD: "" }, uid);
 	expect(byPassword).toMatchObject({ addressBook: cdb, exists: true, seedSkippedBy: "CENTRS_CDB_PASSWORD" });
 	expect(formatHostCdbStatus(byPassword)).toContain("present; CENTRS_CDB_PASSWORD is set");
+});
+
+test("centrs starts in the home, where a relative key path resolves, but not for a root status", () => {
+	const cwd = join(home, "cwd");
+	const config = join(home, "xdg", "tikoci", "centrs.env");
+	mkdirSync(dirname(config), { recursive: true });
+	writeFileSync(config, "CENTRS_PORT=80\n");
+	const traced = { ...env, XDG_CONFIG_HOME: join(home, "xdg"), TEST_CENTRS_CWD: cwd };
+	expect(initHostCdb(traced, command)).toBe(true);
+	expect(readFileSync(cwd, "utf8")).toBe(realpathSync(home));
+	buildHostCdbStatus(traced, 0, command);
+	expect(readFileSync(cwd, "utf8")).toBe("/");
 });
 
 test("status follows a path in the centrs settings file, and says when it cannot read it", () => {

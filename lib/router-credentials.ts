@@ -41,14 +41,14 @@ class CentrsFailure extends Error {
 
 type Run = (args: readonly string[]) => Buffer;
 
-function centrsRunner(env: NodeJS.ProcessEnv, home: string, centrs: readonly string[], timeoutMs: number): Run {
+function centrsRunner(env: NodeJS.ProcessEnv, home: string, centrs: readonly string[], timeoutMs: number, cwd = home): Run {
 	const childEnv: NodeJS.ProcessEnv = { ...env, HOME: home };
 	// Empty means unset to centrs, except to `settings get`, which would report it over the settings file.
 	if (!childEnv["CENTRS_CDB_FILE"]) delete childEnv["CENTRS_CDB_FILE"];
 	return (args) => {
 		const what = `centrs ${args.slice(0, 2).join(" ")}`;
 		const result = Bun.spawnSync([...centrs, ...args, "--json"], {
-			cwd: "/", // Not the home: Bun runs a bunfig.toml preload from its cwd, and status may run as root.
+			cwd,
 			env: childEnv,
 			stdin: "ignore",
 			stderr: "pipe",
@@ -123,7 +123,9 @@ export function buildHostCdbStatus(
 	const host = address && isIP(address) ? address : null;
 	const home = appHome(env, uid);
 	try {
-		const { file, seedSkippedBy } = cdbSettings(env, home, centrsRunner(env, home, centrs, timeoutMs));
+		// Bun runs a bunfig.toml preload from its cwd, so root doesn't start centrs in the app user's home.
+		const run = centrsRunner(env, home, centrs, timeoutMs, uid === 0 ? "/" : home);
+		const { file, seedSkippedBy } = cdbSettings(env, home, run);
 		const addressBook = file ?? join(home, ".config", "tikoci", "winbox.cdb");
 		return { host, addressBook, exists: existsSync(addressBook), seedSkippedBy };
 	} catch (error) {
