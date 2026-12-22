@@ -831,8 +831,10 @@ Tools changed or moved because of privileges, not size:
 To find which tool goes with a RouterOS feature, ask an agent. The default
 `T3APP_SKILLS` imports the
 [`routeros-linux-tools`](https://github.com/tikoci/routeros-skills/tree/main/routeros-linux-tools)
-skill into `~/.agents/skills/routeros-linux-tools` at each start, once the
-background import succeeds (`t3app status` shows it). Start from a RouterOS feature.
+skill into `~/.agents/skills/routeros-linux-tools` at each start. If a
+folder of that name was already there and `t3app` doesn't own it, it stays
+in use and `t3app status` shows the skill as `skipped (not ours)`; see
+[Skills](#skills-t3app_skills). Start from a RouterOS feature.
 For each one the skill gives the Linux tool, the RouterOS side to set,
 both sides' commands, what shows it worked, and how far a lab run backs it.
 It was written from this image's lab runs.
