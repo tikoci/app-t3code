@@ -14,6 +14,10 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+## 0.1.17-app.312 — 2026-12-21
+
+`sha-1ddf227`.
+
 - Bun 1.5.0 in the image, in place of 1.4.5 (#80). It runs `t3app` and is
   the `bun`/`bunx` on PATH; CI, the freshness job and `mise.toml` move with it.
 - The `skills` library behind `T3APP_SKILLS` is now 1.12.1 (was 1.11.0;
