@@ -14,6 +14,15 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- Bun 1.5.0 in the image, in place of 1.4.5 (#80). It runs `t3app` and is
+  the `bun`/`bunx` on PATH; CI, the freshness job and `mise.toml` move with it.
+- The `skills` library behind `T3APP_SKILLS` is now 1.12.1 (was 1.11.0;
+  #80). Its new risk-tier audit (prompt, or block on a `CRITICAL` finding)
+  runs only in the `skills` CLI's `add`, `update` and `use`. `t3app skills`
+  uses the library's `resolveSource`/`installSkills` API, which doesn't run
+  the audit, so imports behave as before: the same folders, links and
+  `skills.json` ownership.
+
 ## 0.1.17-app.304 — 2026-12-21
 
 `sha-6f4abb3`.

@@ -15,7 +15,7 @@
 #   docker run -p 3773:3773 -v t3code:/data -e PUBLIC_URL=https://t3.example.com ghcr.io/tikoci/app-t3code:0.1
 
 ARG NODE_VER=24
-ARG BUN_VER=1.4.5
+ARG BUN_VER=1.5.0
 ARG UV_VER=0.14.0
 
 FROM oven/bun:${BUN_VER}-slim AS bun

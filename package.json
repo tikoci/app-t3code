@@ -24,7 +24,7 @@
 		"test:integration": "APP_T3CODE_INTEGRATION=1 bun test test/integration/"
 	},
 	"dependencies": {
-		"skills": "1.11.0"
+		"skills": "1.12.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.6",

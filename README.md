@@ -1241,7 +1241,7 @@ open work.
 
 ### Bun and RouterOS tools for agents
 
-The image includes [Bun 1.4.5](https://bun.sh/docs/installation), `bunx`, and
+The image includes [Bun 1.5.0](https://bun.sh/docs/installation), `bunx`, and
 global installations of:
 
 - [`@tikoci/quickchr@next` — README](https://github.com/tikoci/quickchr/blob/main/README.md): create disposable RouterOS CHR labs. QEMU for x86 and ARM64, `qemu-img`, and the firmware come with the `labs` group, not the image.
