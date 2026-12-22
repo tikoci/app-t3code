@@ -157,6 +157,8 @@ class FakeLibrary {
 	onInstall: (names: readonly string[]) => void = () => {};
 	/** Names whose Claude link the next installs fail to write (the shared copy is written first, as the library does). */
 	failClaude = new Set<string>();
+	/** Names whose install call is refused whole, before anything is written (skills 1.12's lock-key case clash). */
+	collide = new Set<string>();
 	/** Names Claude gets a copy of instead of a link (the library's fallback when linking fails). */
 	copyClaude = new Set<string>();
 	resolved: string[] = [];
@@ -176,6 +178,8 @@ class FakeLibrary {
 				install: async (names) => {
 					this.onInstall(names);
 					this.installs.push([...names]);
+					const clash = names.find((n) => this.collide.has(n));
+					if (clash) throw Object.assign(new Error(`"${clash.toUpperCase()}" and "${clash}" both install to "${clash}".`), { code: "SKILLS_INSTALL_NAME_COLLISION" });
 					const failed: { skill: string; code: string; message: string }[] = [];
 					for (const name of names) {
 						const shared = join(this.dirs.shared, name);
@@ -504,6 +508,19 @@ describe("sync", () => {
 		expect(await sync("tikoci/routeros-skills", "update", e)).toBe(0);
 		expect(slept).toEqual([15_000, 60_000]);
 		expect(content("routeros-mndp")).toBe("tikoci mndp v1");
+	});
+
+	test("a lock-key name clash fails only that skill: the rest of its source installs one by one", async () => {
+		lib.collide.add("routeros-mndp");
+		expect(await sync("tikoci/routeros-skills", "install", { ...env, backoffMs: [] })).toBe(1);
+		const all = lib.installs[0] as string[];
+		expect(all.length).toBeGreaterThan(1);
+		expect(lib.installs.slice(1)).toEqual(all.map((name) => [name]));
+		const states = skillState("tikoci/routeros-skills");
+		expect(states["routeros-mndp"]).toBe("failed");
+		expect(status("tikoci/routeros-skills").skills.find((k) => k.name === "routeros-mndp")).toMatchObject({ state: "failed", code: "SKILLS_INSTALL_NAME_COLLISION" });
+		for (const name of all.filter((n) => n !== "routeros-mndp")) expect(states[name]).toBe("installed");
+		expect(readSkillsState(env.dir).owned["routeros-mndp"]).toBeUndefined();
 	});
 
 	test("an install that fails partway is ours and is installed again next time, not orphaned", async () => {

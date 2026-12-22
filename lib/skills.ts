@@ -757,8 +757,10 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 			try {
 				outcome = await handle.install(names);
 			} catch (error) {
-				const failure = describeFailure(error);
-				outcome = { installed: [], failed: names.map((skill) => ({ skill, code: failure.code ?? "INSTALL_FAILED", message: failure.error })) };
+				// skills 1.12 refuses a whole call, before writing anything, when one
+				// name clashes with a global lock key of another case ("Foo" vs
+				// "foo"). Retry one skill at a time so only that skill fails.
+				outcome = errorCode(error) === "SKILLS_INSTALL_NAME_COLLISION" && names.length > 1 ? await installEach(handle, names) : failAll(names, error);
 			}
 			for (const p of planned) {
 				const failed = outcome.failed.find((f) => f.skill === p.name);
@@ -790,6 +792,27 @@ export async function syncOnce(selection: SkillSelection, mode: "install" | "upd
 	} finally {
 		for (const handle of new Set(handles.values())) await handle.dispose().catch(() => {});
 	}
+}
+
+function failAll(names: readonly string[], error: unknown): InstallOutcome {
+	const failure = describeFailure(error);
+	return { installed: [], failed: names.map((skill) => ({ skill, code: failure.code ?? "INSTALL_FAILED", message: failure.error })) };
+}
+
+/** One install call per skill: a call that throws fails only its own skill. */
+async function installEach(handle: ResolvedSource, names: readonly string[]): Promise<InstallOutcome> {
+	const outcome: InstallOutcome = { installed: [], failed: [] };
+	for (const name of names) {
+		let one: InstallOutcome;
+		try {
+			one = await handle.install([name]);
+		} catch (error) {
+			one = failAll([name], error);
+		}
+		outcome.installed.push(...one.installed);
+		outcome.failed.push(...one.failed);
+	}
+	return outcome;
 }
 
 function countResults(run: SkillsRun) {

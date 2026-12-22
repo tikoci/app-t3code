@@ -18,10 +18,18 @@ gives them their `-app.<N>` heading.
   the `bun`/`bunx` on PATH; CI, the freshness job and `mise.toml` move with it.
 - The `skills` library behind `T3APP_SKILLS` is now 1.12.1 (was 1.11.0;
   #80). Its new risk-tier audit (prompt, or block on a `CRITICAL` finding)
-  runs only in the `skills` CLI's `add`, `update` and `use`. `t3app skills`
-  uses the library's `resolveSource`/`installSkills` API, which doesn't run
-  the audit, so imports behave as before: the same folders, links and
-  `skills.json` ownership.
+  runs only in the `skills` CLI's `add`, `update` and `use`; `t3app skills`
+  uses the library's API, which doesn't run it. Folders, links and
+  `skills.json` ownership are unchanged. Two changes do show:
+  - The library now refuses a skill whose name differs only in case from a
+    key in the global lock (`~/.agents/.skill-lock.json`, for example a
+    stale `Foo` when installing `foo`), with `SKILLS_INSTALL_NAME_COLLISION`.
+    It refuses the whole call, so `t3app skills` then installs that
+    source's skills one at a time: only the clashing skill fails, and
+    `t3app status` shows it with that code.
+  - Clones of private GitHub or GitLab sources over HTTPS now authenticate
+    with `GH_TOKEN`/`GITHUB_TOKEN` (or `GITLAB_TOKEN`) when one is set,
+    through a header scoped to that host.
 
 ## 0.1.17-app.304 — 2026-12-21
 
