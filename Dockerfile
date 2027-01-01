@@ -239,14 +239,6 @@ RUN HOME=/root bun install --cwd /tmp/t3app-deps --production --frozen-lockfile 
 # lib/ is the shipped runtime (AGENTS.md "Layout"); scripts/ never ships.
 COPY lib /usr/local/lib/t3app
 
-# Agent note (#71): what an agent must know about this container, read by
-# Claude Code, Codex and OpenCode from /etc in every session. Nothing is
-# written into the home, so the user's own instruction files stay theirs.
-COPY etc /etc
-COPY scripts/install-agent-note.ts /tmp/agent-note/
-RUN HOME=/root bun --no-install /tmp/agent-note/install-agent-note.ts && \
-    rm -rf /tmp/agent-note /root/.bun
-
 # Native tool groups (`capture`, `vpn`, `routing`, `labs`) install as
 # Debian-package payloads into the home at runtime, as node. QEMU and its
 # firmware are not in the image: `labs` brings them (quickchr stays above).
@@ -267,6 +259,15 @@ RUN curl -fsSL --retry 3 https://download.zerotier.com/contact%40zerotier.com.gp
     HOME=/root bun /usr/local/lib/t3app/deb-lock.ts && \
     rm -f /etc/apt/sources.list.d/zerotier.list /etc/apt/preferences.d/zerotier /usr/share/keyrings/zerotier.asc && \
     rm -rf /var/lib/apt/lists/*
+
+# Agent note (#71): what an agent must know about this container, read by
+# Claude Code, Codex and OpenCode from /etc. Nothing is written into the home,
+# so the user's own instruction files stay theirs. After deb-lock, so that
+# editing the note does not resolve the tool-group locks again.
+COPY etc /etc
+RUN --mount=type=bind,source=scripts/install-agent-note.ts,target=/tmp/install-agent-note.ts \
+    HOME=/root bun --no-install /tmp/install-agent-note.ts && \
+    rm -rf /root/.bun
 
 RUN install -d -o node -g node /usr/share/t3code/inventory
 

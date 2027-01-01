@@ -357,9 +357,10 @@ reference. Every area follows these rules:
   When probing the library on a dev box, set `HOME` **and** unset or
   redirect `XDG_STATE_HOME`, or it writes the real
   `~/.local/state/skills/.skill-lock.json`.
-- The agent note (`etc/t3app/agent-note.txt`, #71) goes into every session of
-  every agent in the container, so keep it short, and change it when what it
-  says changes (persistence, users, install paths, `t3app` commands). It is a
+- The agent note (`etc/t3app/agent-note.txt`, #71) loads by default in every
+  Claude Code, Codex and OpenCode session in the container, so keep it short,
+  and change it when what it says changes (persistence, users, install paths,
+  `t3app` commands). It never sends anyone to a root shell (#93). It is a
   `.txt` because CI treats `*.md` as docs and would not rebuild the image. It
   reaches the CLIs only through `/etc`; never write it into the home. Codex
   gets it in `/etc/codex/config.toml`, whose values a user's own config

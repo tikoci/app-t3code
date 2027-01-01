@@ -39,7 +39,7 @@ describe("the note", () => {
 		expect(JSON.parse(read("etc/opencode/opencode.json")).instructions).toEqual([NOTE_PATH]);
 	});
 
-	test("stays short: every session of every agent pays for it", () => {
+	test("stays short: every session that loads it pays for it", () => {
 		expect(note.length).toBeLessThan(4_500);
 	});
 
@@ -56,8 +56,10 @@ describe("the note", () => {
 	test("the image build installs it, and a change to it alone rebuilds the image", () => {
 		const dockerfile = read("Dockerfile");
 		expect(dockerfile).toContain("COPY etc /etc\n");
-		expect(dockerfile).toContain("COPY scripts/install-agent-note.ts /tmp/agent-note/\n");
-		expect(dockerfile).toContain("bun --no-install /tmp/agent-note/install-agent-note.ts");
+		expect(dockerfile).toContain("--mount=type=bind,source=scripts/install-agent-note.ts,target=/tmp/install-agent-note.ts");
+		expect(dockerfile).toContain("bun --no-install /tmp/install-agent-note.ts");
+		// Editing the note must not rerun the network-dependent lock step.
+		expect(dockerfile.indexOf("COPY etc /etc\n")).toBeGreaterThan(dockerfile.indexOf("deb-lock.ts && \\\n"));
 		// CI's docs-only filter skips *.md, so the note must not be one.
 		const filter = read(".github/workflows/ci.yml").match(/grep -Ev '([^']+)'/)?.[1];
 		expect(filter).toBeDefined();

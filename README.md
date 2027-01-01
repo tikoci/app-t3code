@@ -102,21 +102,21 @@ loading the finished image.
 format `btrfs` and `xfs`, with the Storage package (`rose-storage`)
 installed, and MikroTik lists
 [all three for app disks](https://manual.mikrotik.com/docs/containers/apps/).
-What the other two add for agents is copies that share space: a large
-`cp -r` of a checkout or a VM disk takes almost none until the copy changes.
-The container sees whatever the disk has: on 7.25.3, a shared copy of a
-200 MiB file took no space on XFS and Btrfs, and ext4 refused it. T3 makes
-worktrees with plain `git`, so they don't shrink by themselves. Changing the
-file system means formatting the disk, so choose before the first install.
-`/app` itself was tested here only on ext4.
+What the other two add for agents is copies that can share space (reflinks):
+such a copy of a checkout or a VM disk takes almost none until it changes.
+The container sees whatever the disk has: on 7.25.3, `cp --reflink=always`
+of a 200 MiB file inside one mount took no space on XFS and Btrfs, and ext4
+refused it. T3 makes worktrees with plain `git`, so they don't shrink by
+themselves. Changing the file system means formatting the disk, so choose
+before the first install. `/app` itself was tested here only on ext4.
 
-**Keep projects and caches on one volume.** This saves more than the choice
-of file system, and it is the default: both are in `/data`. uv, Bun and pnpm
-hard-link packages from their cache into each project, and hard links don't
-cross mounts. In a test on ext4, nearly every installed file was a link
+**Keep projects and caches on one volume.** That is the default: both are in
+`/data`. uv, Bun and pnpm can share packages between their cache and each
+project instead of copying them. On ext4 they do it with hard links, which
+don't cross mounts. In a test on ext4, nearly every installed file was a link
 inside one volume, and every file was a full copy when the project was on
-another. So a separate mount for `/data/projects` costs space in every
-checkout, even on the same disk.
+another. So on ext4 a separate mount for `/data/projects` costs space in
+every checkout, even on the same disk.
 
 ### What survives an image replacement
 
@@ -581,9 +581,10 @@ does), or `npx skills` looks for that lock somewhere else.
 
 ### What agents are told about the container
 
-Every Claude Code, Codex and OpenCode session starts with a short note from
-the image, [`/etc/t3app/agent-note.txt`](etc/t3app/agent-note.txt). It says
-that the agent runs in a container on a router, that only `/data` lasts, how
+By default, Claude Code, Codex and OpenCode sessions start with a short note
+from the image, [`/etc/t3app/agent-note.txt`](etc/t3app/agent-note.txt). It
+says that the agent runs in a container, usually on a router, that `/data` is
+what lasts, how
 to install a missing tool without root, and that it should ask you before it
 changes the host's configuration. Test routers it starts itself with
 quickchr are its own to change. For what is installed right now it points to
@@ -625,7 +626,8 @@ next update. T3's other providers
 bundle yet; see [issue #15](https://github.com/tikoci/app-t3code/issues/15).
 Plain `git` over HTTPS or SSH works with any forge.
 
-Python has no pip or `python3 -m venv`; use uv instead. `uv venv` and
+Python has no pip, and a plain `python3 -m venv` fails without it; use uv
+instead. `uv venv` and
 `uv sync` create project environments with the image's Python, `uvx <tool>`
 runs a Python CLI in an isolated environment, and `uv tool install` puts its
 command in `/data/.local/bin`. uv's cache (`/data/.cache/uv`) and tool

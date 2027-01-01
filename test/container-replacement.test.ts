@@ -25,20 +25,35 @@ async function docker(...args: string[]): Promise<string> {
 	return out.trim();
 }
 
-test.skipIf(!image)("the agent note is in every provider's system config, and its Debian recipe works as node", async () => {
+// Checks the files, not the CLIs: the replacement test below asks the real Codex.
+test.skipIf(!image)("image files: the agent note is in each provider's system config, and its Debian recipe works as node", async () => {
 	const out = await docker("run", "--rm", "--entrypoint", "bash", image as string, "-euo", "pipefail", "-c", `
+fail() { echo "$1" >&2; exit 1; }
 test "$(id -un)" = node
 cmp /etc/claude-code/CLAUDE.md /etc/t3app/agent-note.txt
 bun -e 'const note = await Bun.file("/etc/t3app/agent-note.txt").text();
 const codex = Bun.TOML.parse(await Bun.file("/etc/codex/config.toml").text());
 const opencode = await Bun.file("/etc/opencode/opencode.json").json();
 if (codex.developer_instructions !== note || opencode.instructions[0] !== "/etc/t3app/agent-note.txt") process.exit(1);'
-test ! -e /data/.claude && test ! -e /data/.codex
-if command -v tree; then exit 1; fi
-sed -n '/^  \`\`\`sh$/,/^  \`\`\`$/p' /etc/t3app/agent-note.txt | sed '1d;$d' > /tmp/recipe.sh
+for path in /data/.claude /data/.codex /data/.config/opencode; do
+	if [ -e "$path" ] || [ -L "$path" ]; then fail "the image wrote $path"; fi
+done
+if command -v tree; then fail "tree is in the image: pick another package"; fi
+sed -n '/^  \`\`\`bash$/,/^  \`\`\`$/p' /etc/t3app/agent-note.txt | sed '1d;$d' > /tmp/recipe.sh
 test -s /tmp/recipe.sh
 bash -euo pipefail /tmp/recipe.sh
-tree --version`);
+tree --version
+# A second run, or a program the user put there, is left alone.
+if bash -euo pipefail /tmp/recipe.sh; then fail "a second run replaced the link"; fi
+tree --version >/dev/null
+rm ~/.local/bin/tree
+echo mine > ~/.local/bin/tree
+if bash -euo pipefail /tmp/recipe.sh; then fail "the recipe replaced a user's program"; fi
+grep -qx mine ~/.local/bin/tree
+# A package without the program links nothing.
+sed 's/cmd=tree/cmd=nope/' /tmp/recipe.sh > /tmp/nope.sh
+if bash -euo pipefail /tmp/nope.sh; then fail "a missing program was linked"; fi
+if [ -L ~/.local/bin/nope ]; then fail "dangling link"; fi`);
 	expect(out).toContain("tree v");
 }, 120_000);
 
@@ -350,6 +365,8 @@ test.skipIf(!image)(
 			expect(await codexReady(300_000)).toMatchObject({ state: "ready", path: "/data/.local/bin/codex" });
 			expect(await run("cat", "/data/.local/state/t3code/providers.log")).toContain("codex: ready");
 			expect(await run("realpath", "/data/.local/bin/codex")).toStartWith("/data/.local/lib/node_modules/@openai/codex/");
+			// The real Codex puts the agent note (#71) in the prompt, offline and signed out.
+			expect(await run("codex", "debug", "prompt-input", "hi")).toContain("You run in the app-t3code container");
 			expect(Bun.spawnSync(["docker", "exec", name, "bash", "-lc", "command -v muse"]).exitCode).not.toBe(0);
 			// Skills (#46): the image default imports tikoci/routeros-skills from
 			// GitHub (anonymous, one repository) into the home in the background.
