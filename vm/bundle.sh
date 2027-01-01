@@ -1,18 +1,35 @@
 #!/bin/sh
-# Wrap a built system disk in a UTM bundle.
+# Wrap a built system disk in a UTM bundle with a blank data disk.
 #   ./bundle.sh <system.raw> <apple|qemu> <out-dir>
 # Slots: bridge, NAT, user (the Apple backend has no user-mode network).
+# Both disks are sparse inside the file, so they survive zip and unzip small:
+# ASIF for Apple (needs macOS 26), qcow2 for QEMU.
 set -eu
 disk=$1 backend=$2 outdir=$3
+here=$(cd "$(dirname "$0")" && pwd)
 arch=${BUILD_ARCH:-amd64}
 case $arch in amd64) uarch=x86_64 target=q35 ;; arm64) uarch=aarch64 target=virt ;; esac
 name=app-t3code.$uarch.$backend
 b=$outdir/$name.utm
 [ ! -e "$b" ] || { echo "$b exists" >&2; exit 1; }
 mkdir -p "$b/Data"
-# -c clones on APFS; elsewhere fall back to a sparse copy.
-cp -c "$disk" "$b/Data/system.img" 2>/dev/null || cp --sparse=always "$disk" "$b/Data/system.img"
-truncate -s "${DATA_SIZE:-32G}" "$b/Data/data.img" 2>/dev/null || mkfile -n "${DATA_SIZE:-32g}" "$b/Data/data.img"
+
+asif() { diskutil image create blank --fs none --format ASIF --size "$1" "$2" >/dev/null; }
+if [ "$backend" = apple ]; then
+	ext=asif
+	asif "${DATA_SIZE:-32G}" "$b/Data/data.asif"
+	asif "$(stat -f %z "$disk")" "$b/Data/system.asif"
+	# `diskutil image create from` stores the zeros too; skip them instead.
+	dev=$(diskutil image attach --noMount "$b/Data/system.asif" | grep -o '/dev/disk[0-9]*' | head -1)
+	dd if="$disk" of="/dev/r${dev#/dev/}" bs=1m conv=sparse 2>/dev/null
+	cmp "$disk" "/dev/r${dev#/dev/}"
+	diskutil eject "$dev" >/dev/null
+	swift "$here/efi-vars.swift" "$b/Data/efi_vars.fd"
+else
+	ext=qcow2
+	qemu-img convert -c -O qcow2 "$disk" "$b/Data/system.qcow2"
+	qemu-img create -q -f qcow2 "$b/Data/data.qcow2" "${DATA_SIZE:-32G}"
+fi
 
 mac() { od -An -N5 -tx1 /dev/urandom | awk 'NR==1 {printf "02:%s:%s:%s:%s:%s", $1,$2,$3,$4,$5}'; }
 uuid() { uuidgen | tr '[:lower:]' '[:upper:]'; }
@@ -44,12 +61,11 @@ nic() { # mode [port-forwards]
 <key>Display</key><array/>
 <key>Information</key><dict><key>Icon</key><string>linux</string><key>IconCustom</key><false/>
 <key>Name</key><string>$name</string>
-<key>Notes</key><string>T3 Code: http://t3code.local:3773 - pair with "t3app pairing" in this VM's terminal window.</string>
+<key>Notes</key><string>[Open T3 Code](http://t3code.local:3773). For a sign-in link, run **pair** in this VM's window.</string>
 <key>UUID</key><string>$(uuid)</string></dict>
-<key>Drive</key><array>$(drive system.img)$(drive data.img)</array>
+<key>Drive</key><array>$(drive system.$ext)$(drive data.$ext)</array>
 X
 	if [ "$backend" = apple ]; then
-		cp "${EFI_VARS:?set EFI_VARS to an Apple EFI variable store}" "$b/Data/efi_vars.fd"
 		cat <<X
 <key>Backend</key><string>Apple</string>
 <key>Network</key><array>$(nic Bridged)$(nic Shared)</array>

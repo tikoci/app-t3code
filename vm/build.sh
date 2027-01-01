@@ -15,13 +15,20 @@ if [ "$host" = "$arch" ]; then
 	if [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n kern.hv_support)" = 1 ]; then accel=hvf cpu=host
 	elif [ -w /dev/kvm ]; then accel=kvm cpu=host; fi
 fi
-accel=${BUILD_ACCEL:-$accel}; [ "$accel" = tcg ] && cpu=max
+accel=${BUILD_ACCEL:-$accel}
+# Emulated pointer authentication is slow; the cheap variant is fine for a build.
+if [ "$accel" = tcg ]; then cpu=max; [ "$arch" = amd64 ] || cpu=max,pauth-impdef=on; fi
 
 # The seed disk carries cloud-init's files and everything provision.sh needs.
 seed=$work/seed; mkdir "$seed"
 cp "$here/user-data" "$here/provision.sh" "$seed/"
 echo 'instance-id: app-t3code-vm-build' > "$seed/meta-data"
-COPYFILE_DISABLE=1 tar --no-xattrs -C "$here/rootfs" -cf "$seed/rootfs.tar" .
+cp -R "$here/rootfs" "$work/rootfs"
+help=$work/rootfs/usr/local/share/appliance/routeros-pairing.js
+mkdir -p "${help%/*}"
+sed 's/const HOST = "routeros";/const HOST = "vm";/' "$here/../client/routeros-pairing.js" > "$help"
+grep -q 'HOST = "vm"' "$help" || { echo "client/routeros-pairing.js has no HOST line" >&2; exit 1; }
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$work/rootfs" -cf "$seed/rootfs.tar" .
 if command -v hdiutil >/dev/null; then
 	hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o "$work/seed.iso" "$seed"
 else

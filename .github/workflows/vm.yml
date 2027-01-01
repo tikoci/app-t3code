@@ -1,0 +1,111 @@
+name: vm
+
+# The app-t3code container in a small Debian VM (vm/). Builds the system disk
+# for both architectures, then wraps it for UTM. Nothing is released from here
+# yet: the results are workflow artifacts.
+
+on:
+  pull_request:
+    paths: ["vm/**", "client/routeros-pairing.js", ".github/workflows/vm.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  disk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            uarch: x86_64
+            runner: ubuntu-24.04
+            packages: qemu-system-x86
+          # Hosted ARM runners have no KVM, so this one is emulated.
+          - arch: arm64
+            uarch: aarch64
+            runner: ubuntu-24.04-arm
+            packages: qemu-system-arm qemu-efi-aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      BUILD_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends ${{ matrix.packages }} qemu-utils xorriso zstd zip
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - name: Download Debian
+        run: |
+          base=https://cloud.debian.org/images/cloud/trixie/latest
+          file=debian-13-generic-${BUILD_ARCH}.qcow2
+          curl -fsSLO "$base/$file"
+          curl -fsSL "$base/SHA512SUMS" | grep " $file\$" | sha512sum -c
+      - name: Build the system disk
+        run: |
+          mkdir out
+          time vm/build.sh "debian-13-generic-${BUILD_ARCH}.qcow2" out/system.raw
+      - name: Boot it and wait for T3
+        run: vm/smoke.sh out/system.raw
+      - name: Wrap for UTM's QEMU backend
+        run: |
+          vm/bundle.sh out/system.raw qemu out
+          cd out
+          zip -qr0 "app-t3code.${{ matrix.uarch }}.qemu.utm.zip" "app-t3code.${{ matrix.uarch }}.qemu.utm"
+          zstd -q -T0 system.raw -o system.raw.zst
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-t3code.${{ matrix.uarch }}.qemu.utm
+          path: out/*.qemu.utm.zip
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: system-${{ matrix.arch }}
+          path: out/system.raw.zst
+          compression-level: 0
+          retention-days: 1
+      - name: Console logs
+        if: failure()
+        run: tail -n 150 out/*.log
+
+  # ASIF disks and the EFI variable store can only be made on macOS 26.
+  apple:
+    needs: disk
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, uarch: x86_64 }
+          - { arch: arm64, uarch: aarch64 }
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      BUILD_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: system-${{ matrix.arch }}
+          path: out
+      - name: Wrap for UTM's Apple backend
+        run: |
+          zstd -q -d out/system.raw.zst -o out/system.raw
+          vm/bundle.sh out/system.raw apple out
+          cd out
+          zip -qr1 "app-t3code.${{ matrix.uarch }}.apple.utm.zip" "app-t3code.${{ matrix.uarch }}.apple.utm"
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-t3code.${{ matrix.uarch }}.apple.utm
+          path: out/*.apple.utm.zip
+          compression-level: 0
+          retention-days: 7

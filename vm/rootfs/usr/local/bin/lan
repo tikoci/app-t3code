@@ -1,0 +1,23 @@
+#!/bin/bash
+# lan [on|off]: may other computers on the bridged network open T3?
+set -eu
+state=/srv/data/appliance/lan
+apply() {
+	appliance-slots
+	nft -f /etc/nftables.conf
+	networkctl reload
+}
+case ${1:-status} in
+on | off) echo "$1" > "$state"; apply ;;
+apply) apply; exit ;;
+status) ;;
+*) echo "usage: lan [on|off]" >&2; exit 2 ;;
+esac
+if [ "$(cat "$state" 2>/dev/null)" = on ]; then
+	echo "LAN access is on: anyone on the bridged network can reach T3's sign-in page."
+else
+	echo "LAN access is off: only the computer running this VM can open T3."
+fi
+if [ "$(wc -l < /run/appliance/slots)" = 1 ]; then
+	echo "This VM has one network adapter, so T3 answers there either way."
+fi

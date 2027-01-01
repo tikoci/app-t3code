@@ -3,9 +3,9 @@ Description=Assign network slots (bridge, NAT, user)
 DefaultDependencies=no
 After=systemd-udev-settle.service
 Wants=systemd-udev-settle.service
-Before=systemd-networkd.service
+Before=systemd-networkd.service nftables.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/appliance-slots
 [Install]
-WantedBy=systemd-networkd.service
+WantedBy=systemd-networkd.service nftables.service

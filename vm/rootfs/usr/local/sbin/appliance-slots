@@ -2,28 +2,39 @@
 # Network slots: the VM's NICs in the order its config lists them, which is
 # bridge, NAT, user. Earlier slots get the lower route metric, so the default
 # route is the first slot that got a DHCP lease. A missing slot changes nothing.
+#
+# T3 answers on slot 2 (only the VM's host reaches NAT), and on slot 1 when
+# `lan on` was run or when it is the only NIC (Proxmox). /etc/nftables.conf
+# reads the result. Slots added later stay closed.
 set -eu
-mkdir -p /run/systemd/network
-metric=100 mdns=yes
-for path in $(for n in /sys/class/net/*; do [ -e "$n/device" ] && readlink -f "$n"; done | sort -V); do
-	name=${path##*/}
-	cat > "/run/systemd/network/10-slot-$metric.network" <<NET
+lan=$(cat /srv/data/appliance/lan 2>/dev/null || echo off)
+mapfile -t nics < <(for n in /sys/class/net/*; do [ -e "$n/device" ] && readlink -f "$n"; done | sort -V)
+mkdir -p /run/systemd/network /run/appliance
+: > /run/appliance/slots; : > /run/appliance/t3.nft
+slot=0
+for path in "${nics[@]}"; do
+	slot=$((slot + 1)) name=${path##*/} t3=no
+	case $slot in
+	1) if [ "$lan" = on ] || [ ${#nics[@]} = 1 ]; then t3=yes; fi ;;
+	2) t3=yes ;;
+	esac
+	echo "$slot $name $t3" >> /run/appliance/slots
+	[ $t3 = no ] || echo "add element inet appliance t3_nics { \"$name\" }" >> /run/appliance/t3.nft
+	cat > "/run/systemd/network/10-slot-$slot.network" <<NET
 [Match]
 Name=$name
 [Link]
 RequiredForOnline=no
 [Network]
 DHCP=yes
-MulticastDNS=$mdns
+# Advertise t3code.local only where T3 answers.
+MulticastDNS=$t3
 [DHCPv4]
 # The machine ID comes from the bundle's UUID, which every download shares.
 ClientIdentifier=mac
-RouteMetric=$metric
+RouteMetric=${slot}00
 UseDomains=yes
 [IPv6AcceptRA]
-RouteMetric=$metric
+RouteMetric=${slot}00
 NET
-	metric=$((metric + 100))
-	# The user slot's 10.0.2.x is unreachable from outside: don't advertise it.
-	[ $metric -lt 300 ] || mdns=no
 done

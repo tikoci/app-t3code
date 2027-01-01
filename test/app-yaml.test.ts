@@ -246,13 +246,13 @@ describe("dev tool pins", () => {
 describe("runner pin", () => {
 	// `ubuntu-latest` moves on GitHub's schedule (24.04 -> 26.04 from 2026-10-19);
 	// a new Ubuntu here should be its own commit.
-	test("every workflow job runs on a named Ubuntu release, never a -latest label", () => {
+	test("every workflow job runs on a named runner release, never a -latest label", () => {
 		const root = join(import.meta.dir, "..");
-		for (const wf of ["ci.yml", "freshness.yml", "integration.yml", "pages.yml"]) {
+		for (const wf of ["ci.yml", "freshness.yml", "integration.yml", "pages.yml", "vm.yml"]) {
 			const text = readFileSync(join(root, ".github/workflows", wf), "utf8");
 			const labels = [...text.matchAll(/^ +(?:runs-on|- runner): (.+?)\s*$/gm)].map((m) => m[1] ?? "");
 			expect(labels.length).toBeGreaterThan(0);
-			const unpinned = labels.filter((l) => l !== "${{ matrix.runner }}" && !/^ubuntu-\d\d\.\d\d(-arm)?$/.test(l));
+			const unpinned = labels.filter((l) => l !== "${{ matrix.runner }}" && !/^(ubuntu-\d\d\.\d\d(-arm)?|macos-\d\d)$/.test(l));
 			expect({ wf, unpinned }).toEqual({ wf, unpinned: [] });
 		}
 	});

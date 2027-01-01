@@ -1,0 +1,9 @@
+#!/bin/bash
+# The addresses where T3 answers, one per line, the best one first.
+while read -r _ name t3; do
+	[ "$t3" = yes ] || continue
+	ip=$(ip -4 -o addr show dev "$name" scope global | awk '{split($4,a,"/"); print a[1]; exit}')
+	[ -z "$ip" ] || echo "http://$ip:3773"
+done < <(sort -r /run/appliance/slots)
+# UTM's QEMU bundle forwards this port from the Mac.
+if ip -4 -o addr show | grep -q ' 10\.0\.2\.15/'; then echo "http://127.0.0.1:13773"; fi

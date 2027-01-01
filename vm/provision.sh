@@ -6,12 +6,15 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -q
 apt-get install -qy --no-install-recommends podman nftables systemd-resolved qemu-guest-agent \
-	iproute2 iputils-ping tcpdump
+	iproute2 iputils-ping tcpdump curl
 apt-get purge -qy openssh-server unattended-upgrades netplan.io || true
 
 # --no-same-owner: the files come from a build host's checkout.
 tar -C / --no-same-owner --no-overwrite-dir -xf /run/seed/rootfs.tar
-chmod 755 /usr/local/sbin/*
+chmod 755 /usr/local/bin/* /usr/local/sbin/*
+# The console greeting replaces Debian's login text.
+: > /etc/motd
+rm -f /etc/update-motd.d/*
 
 # Fail the build, not the first boot, when Podman cannot read the unit.
 /usr/lib/systemd/system-generators/podman-system-generator --dryrun >/dev/null

@@ -1,13 +1,19 @@
 #!/bin/bash
-# The second disk holds /data. Format it only when it is completely blank.
+# The second disk holds everything that outlives a system disk update:
+#   /srv/data/t3         the container's /data
+#   /srv/data/appliance  this VM's settings, out of the container's reach
+# Format it only when it is completely blank.
 set -eu
-disk=$(lsblk -dnpo NAME,TYPE,RO | awk '$2=="disk" && $3==0 {print $1}' | while read -r d; do
-	[ "$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -1)" = "${d##*/}" ] || echo "$d"; done | head -1)
-mkdir -p /srv/t3
+root=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -1)
+disk=$(lsblk -dnpo NAME,TYPE,RO | awk -v root="/dev/$root" '$2=="disk" && $3==0 && $1!=root {print $1; exit}')
+mkdir -p /srv/data
 if [ -n "$disk" ]; then
 	if [ -z "$(blkid -o value -s TYPE "$disk" || true)" ] && cmp -s -n 1048576 "$disk" /dev/zero; then
 		mkfs.ext4 -q -L t3data "$disk"
 	fi
-	mount LABEL=t3data /srv/t3
+	mount LABEL=t3data /srv/data
+	resize2fs "$disk" >/dev/null 2>&1 || true # the disk may have been enlarged
 fi
-chown 1000:1000 /srv/t3
+mkdir -p /srv/data/t3 /srv/data/appliance
+chown 1000:1000 /srv/data/t3
+if [ "$(cat /srv/data/appliance/lan 2>/dev/null)" = on ]; then lan apply; fi

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Print a one-time link that signs a browser in to T3.
+set -euo pipefail
+url=$(appliance-urls | head -1)
+out=$(podman exec -e PUBLIC_URL="${url:-}" app-t3code t3app pairing "${1:-VM console}")
+link=$(sed -n 's/^ *Pair URL: *//p' <<<"$out" | tr -d '\r')
+if [ -z "$link" ]; then echo "$out"; exit; fi
+printf '\n  \e[1mSign in\e[0m (works once, for about five minutes):\n\n  \e]8;;%s\e\\\e[4;36m%s\e[0m\e]8;;\e\\\n\n' "$link" "$link"
