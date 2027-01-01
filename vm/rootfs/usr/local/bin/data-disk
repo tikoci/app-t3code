@@ -15,7 +15,7 @@ no() { echo "$1" >&2; exit 1; }
 ! mountpoint -q /srv/data || no "This VM already has a data disk."
 [ -z "$(blkid -c /dev/null -t LABEL=t3data -o device)" ] || no "A data disk exists already, but it is not in use. See: journalctl -u appliance-data"
 [ "$(lsblk -no NAME "$disk" | wc -l)" = 1 ] || no "$disk has partitions."
-[ -z "$(wipefs --noheadings "$disk")" ] || no "$disk is not blank."
+[ -z "$(wipefs --noheadings "$disk")" ] || no "$disk is not blank. If only an interrupted format left something on it: wipefs -a $disk"
 lsblk -d -o NAME,SIZE,MODEL "$disk"
 read -rp "Everything on $disk will be erased. Type erase to go on: " answer
 [ "$answer" = erase ] || no "Nothing changed."

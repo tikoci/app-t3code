@@ -2,6 +2,8 @@
 # lan [on|off]: may other computers on the VM's network open T3?
 set -eu
 state=/srv/data/appliance/lan
+# The boot job and the console may both apply the setting: one at a time.
+if [ "${1:-status}" != status ]; then exec 9> /run/appliance/lan.lock; flock 9; fi
 nic=$(awk '$3 == "lan" {print $2; exit}' /run/appliance/slots)
 case ${1:-status} in
 on | off) echo "$1" > "$state" ;;
@@ -17,7 +19,7 @@ if [ "${1:-status}" != status ]; then
 fi
 if [ -z "$nic" ]; then
 	echo "This VM has no adapter on a LAN: only the computer running it, and other VMs there, can open T3."
-elif [ "$now" = on ]; then
+elif grep -qx "$nic" /run/appliance/open; then # what the firewall has, not the saved setting
 	echo "LAN access is on: anyone on the network of $nic can reach T3's sign-in page."
 elif grep -q . /run/appliance/open; then
 	echo "LAN access is off: only the computer running this VM, and other VMs there, can open T3."

@@ -25,7 +25,8 @@ if [ "$(uname -s)" = Darwin ] && [ "$arch" = amd64 ] && [ "$(uname -m)" = x86_64
 	-device virtio-net-pci,netdev=lan,mac=06:00:00:00:00:01,romfile= \
 	-netdev user,id=user,hostfwd=tcp:127.0.0.1:"$port"-:3773 \
 	-device virtio-net-pci,netdev=user,mac=02:54:a2:00:00:02,romfile= \
-	-serial "file:$disk.smoke.log" -monitor none &
+	-chardev "socket,id=tty,path=$work/tty,server=on,wait=off,logfile=$disk.smoke.log" \
+	-serial chardev:tty -monitor none &
 qemu=$!
 start=$(date +%s)
 until curl -fso /dev/null -m 5 "http://127.0.0.1:$port/"; do
@@ -35,8 +36,6 @@ until curl -fso /dev/null -m 5 "http://127.0.0.1:$port/"; do
 	sleep 2
 done
 echo "$arch ($accel): T3 answered after $(($(date +%s) - start))s"
-sleep 5 # the LAN adapter's lease
-if curl -fso /dev/null -m 5 "http://127.0.0.1:$((port + 1))/"; then echo "T3 is open on the LAN adapter" >&2; exit 1; fi
-echo "closed on the LAN adapter"
+python3 "$(dirname "$0")/smoke-lan.py" "$work/tty" "$((port + 1))"
 # The pairing page must carry the VM's instructions, not the router's.
 curl -fsS "http://127.0.0.1:$port/routeros-pairing.js" | grep -q 'HOST = "vm"'

@@ -10,16 +10,16 @@ marker=T3CODE-DATA-NEW
 fail() { echo "$1" | tee /run/appliance/data-problem >&2; exit 1; }
 mkdir -p /srv/data /run/appliance
 rm -f /run/appliance/data-problem
-mapfile -t found < <(blkid -c /dev/null -t LABEL=t3data -o device)
-if [ ${#found[@]} = 0 ]; then
-	mapfile -t found < <(lsblk -dnpo NAME,TYPE,RO | awk '$2 == "disk" && $3 == 0 {print $1}' | while read -r d; do
-		if [ "$(head -c ${#marker} "$d" | tr -d '\0')" = $marker ]; then echo "$d"; fi
-	done)
-	[ ${#found[@]} -le 1 ] || fail "More than one new data disk: ${found[*]}. Remove all but one."
-	[ ${#found[@]} = 1 ] || fail "No data disk. Add a blank one, then run: data-disk"
-	mkfs.ext4 -q -L t3data "${found[0]}"
-fi
+mapfile -t ready < <(blkid -c /dev/null -t LABEL=t3data -o device)
+mapfile -t new < <(lsblk -dnpo NAME,TYPE,RO | awk '$2 == "disk" && $3 == 0 {print $1}' | while read -r d; do
+	if [ "$(head -c ${#marker} "$d" | tr -d '\0')" = $marker ]; then echo "$d"; fi
+done)
+found=("${ready[@]}" "${new[@]}")
+[ ${#found[@]} != 0 ] || fail "No data disk. Add a blank one, then run: data-disk"
 [ ${#found[@]} = 1 ] || fail "More than one data disk: ${found[*]}. Remove all but one."
+if [ ${#new[@]} = 1 ]; then
+	mkfs.ext4 -q -L t3data "${new[0]}" || fail "Formatting ${new[0]} failed. Replace it with a blank disk, then run: data-disk"
+fi
 mount "${found[0]}" /srv/data || fail "The data disk ${found[0]} does not mount. See: journalctl -u appliance-data"
 # The disk may have been enlarged. A failure here only means less space.
 resize2fs "${found[0]}" || echo "could not grow the file system on ${found[0]}" >&2

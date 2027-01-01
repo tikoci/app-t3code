@@ -10,7 +10,7 @@ for i in {1..90}; do
 	if curl -fso /dev/null -m 2 http://127.0.0.1:3773/; then ready=yes; break; fi
 	# These two stop T3 from starting at all, so don't wait for it.
 	if systemctl is-failed -q appliance-data; then
-		printf '\r\e[K  \e[33m%s\e[0m\n\n' "$(cat /run/appliance/data-problem)"; exit
+		printf '\r\e[K  \e[33m%s\e[0m\n\n' "$(cat /run/appliance/data-problem 2>/dev/null || echo "The data disk is not ready. See: journalctl -u appliance-data")"; exit
 	elif systemctl is-failed -q appliance-firewall; then
 		printf '\r\e[K  \e[33mThe firewall did not load, so T3 was not started.\e[0m See: journalctl -u appliance-firewall\n\n'; exit
 	fi

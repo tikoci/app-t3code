@@ -15,10 +15,14 @@ final=$outdir/$name.utm
 # Built under another name, so a failed run leaves no half bundle behind.
 b=$outdir/.$name.partial dev=
 cleanup() {
-	[ -z "$dev" ] || diskutil eject "$dev" >/dev/null
+	if [ -n "$dev" ] && ! diskutil eject "$dev" >/dev/null; then
+		echo "$dev is still attached; run: diskutil eject $dev" >&2
+	fi
 	rm -rf "$b"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 rm -rf "$b"
 mkdir -p "$b/Data"
 
