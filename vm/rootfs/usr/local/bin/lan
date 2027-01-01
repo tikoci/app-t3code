@@ -16,11 +16,11 @@ if [ "${1:-status}" != status ]; then
 	[ -z "$nic" ] || resolvectl mdns "$nic" "$mdns" || echo "could not set t3code.local on $nic" >&2
 fi
 if [ -z "$nic" ]; then
-	echo "This VM has no adapter on a LAN: only the computer running it can open T3."
+	echo "This VM has no adapter on a LAN: only the computer running it, and other VMs there, can open T3."
 elif [ "$now" = on ]; then
 	echo "LAN access is on: anyone on the network of $nic can reach T3's sign-in page."
 elif grep -q . /run/appliance/open; then
-	echo "LAN access is off: only the computer running this VM can open T3."
+	echo "LAN access is off: only the computer running this VM, and other VMs there, can open T3."
 else
 	echo "LAN access is off, and this VM has no other adapter: nobody can open T3. Run: lan on"
 fi

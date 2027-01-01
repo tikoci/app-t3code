@@ -14,7 +14,7 @@ slot=0
 for path in "${nics[@]}"; do
 	slot=$((slot + 1)) name=${path##*/} mdns=no
 	case $(cat "$path/address") in
-	02:54:a1:*) role=nat mdns=yes ;; # only the VM's host reaches it
+	02:54:a1:*) role=nat mdns=yes ;; # the VM's host, and other VMs on its Shared network
 	02:54:a2:*) role=user ;;         # QEMU user-mode: only the host's port forwards
 	*) role=lan ;;
 	esac

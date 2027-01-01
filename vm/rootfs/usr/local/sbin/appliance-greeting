@@ -5,8 +5,9 @@ link() { printf '\e]8;;%s\e\\\e[4;36m%s\e[0m\e]8;;\e\\' "$1" "$1"; }
 row() { printf '  \e[2m%-9s\e[0m%b\n' "$1" "$2"; }
 
 printf '\e[H\e[2J\e[3J\n  \e[1mT3 Code\e[0m  coding agents for your network\n\n'
+ready=no
 for i in {1..90}; do
-	curl -fso /dev/null -m 2 http://127.0.0.1:3773/ && break
+	if curl -fso /dev/null -m 2 http://127.0.0.1:3773/; then ready=yes; break; fi
 	# These two stop T3 from starting at all, so don't wait for it.
 	if systemctl is-failed -q appliance-data; then
 		printf '\r\e[K  \e[33m%s\e[0m\n\n' "$(cat /run/appliance/data-problem)"; exit
@@ -17,7 +18,7 @@ for i in {1..90}; do
 	sleep 1
 done
 printf '\r\e[K'
-if [ "$i" = 90 ]; then
+if [ $ready = no ]; then
 	printf '  T3 has not started. See: \e[1mjournalctl -u app-t3code\e[0m\n\n'
 	exit
 fi

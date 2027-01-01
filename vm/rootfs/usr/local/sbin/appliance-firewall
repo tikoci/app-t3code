@@ -1,5 +1,5 @@
 #!/bin/bash
-# Load the firewall and open T3 on the host-only adapters, plus the LAN
+# Load the firewall and open T3 on the NAT and user-mode adapters, plus the LAN
 # adapter when `lan on` was run. Early in boot the data disk, and so the LAN
 # setting, is not there yet: the LAN stays closed until appliance-lan.service.
 set -eu

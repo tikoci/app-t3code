@@ -249,10 +249,15 @@ describe("runner pin", () => {
 	test("every workflow job runs on a named runner release, never a -latest label", () => {
 		const root = join(import.meta.dir, "..");
 		for (const wf of ["ci.yml", "freshness.yml", "integration.yml", "pages.yml", "vm.yml"]) {
-			const text = readFileSync(join(root, ".github/workflows", wf), "utf8");
-			const labels = [...text.matchAll(/^ +(?:runs-on|- runner): (.+?)\s*$/gm)].map((m) => m[1] ?? "");
+			const jobs = asRecord(asRecord(loadYaml(join(root, ".github/workflows", wf)))["jobs"]);
+			const labels = Object.values(jobs).flatMap((job) => {
+				const runsOn = asRecord(job)["runs-on"];
+				if (runsOn !== "${{ matrix.runner }}") return [String(runsOn)];
+				const matrix = asRecord(asRecord(asRecord(job)["strategy"])["matrix"]);
+				return (matrix["include"] as unknown[]).map((entry) => String(asRecord(entry)["runner"]));
+			});
 			expect(labels.length).toBeGreaterThan(0);
-			const unpinned = labels.filter((l) => l !== "${{ matrix.runner }}" && !/^(ubuntu-\d\d\.\d\d(-arm)?|macos-\d\d)$/.test(l));
+			const unpinned = labels.filter((l) => !/^(ubuntu-\d\d\.\d\d(-arm)?|macos-\d\d)$/.test(l));
 			expect({ wf, unpinned }).toEqual({ wf, unpinned: [] });
 		}
 	});

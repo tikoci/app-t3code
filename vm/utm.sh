@@ -27,7 +27,20 @@ on run argv
 end run
 X
 macs) [ $# = 2 ] || { sed -n '2,10p' "$0"; exit 2; }
-	osascript - "$2" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" <<'X' ;;
+	vm=$2
+	n=$(osascript - "$vm" <<'X'
+on run argv
+	tell application "UTM"
+		set config to configuration of virtual machine named (item 1 of argv)
+		set nets to network interfaces of config
+		return count of nets
+	end tell
+end run
+X
+	)
+	set -- "$vm"
+	while [ "$n" -gt 0 ]; do set -- "$@" "$(mac)"; n=$((n - 1)); done
+	osascript - "$@" <<'X' ;;
 on run argv
 	tell application "UTM"
 		set vm to virtual machine named (item 1 of argv)

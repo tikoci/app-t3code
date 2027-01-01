@@ -66,8 +66,9 @@ artifacts for testing. Its boundaries differ:
   Proxmox can mint sign-in links and read everything in `/data`. There is no
   SSH server and no other login.
 - **T3 answers only the computer that runs the VM** until `lan on` is run in the
-  console. Then anyone on that network can reach T3's sign-in page, over plain
-  HTTP. The VM recognizes its host-only adapters by the MAC prefix the bundle
+  console. That includes other VMs on the same computer: UTM's Shared network
+  connects them. After `lan on`, anyone on the bridged network can reach T3's
+  sign-in page, over plain HTTP. The VM recognizes its NAT and user-mode adapters by the MAC prefix the bundle
   gave them and treats every other adapter as a LAN. An adapter that is switched
   to another network mode in UTM needs a new MAC address as well.
 - **Agents have `NET_RAW` and `NET_ADMIN` on the VM's network.** They can capture
