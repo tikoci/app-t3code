@@ -12,23 +12,31 @@
 Do not quietly use a worse tool or skip the step. If you cannot install it, say so. These work without root, and they last:
 
 - npm package: `npm install -g <package>`, or `npx <package>` to run it once.
-- Python CLI: `uv tool install <package>`, or `uvx <package>` to run it once. There is no `pip`, and a plain `python3 -m venv` fails without it: use `uv venv` and `uv sync`.
+- Python CLI: `uv tool install <package>`, or `uvx <package>` to run it once. There is no `pip`, and a plain `python3 -m venv` fails (no `ensurepip`): use `uv venv` and `uv sync`.
 - A release binary: put it in `~/.local/bin`. Check `uname -m` first. Many routers are arm64.
 - A Debian package: `apt-get install` fails, because it needs root. Unpack the package into your home instead:
 
   ```bash
-  pkg=tree cmd=tree   # the package, and the program you want from it
-  apt="$HOME/.cache/apt" dest="$HOME/.local/opt/$pkg" dl="$(mktemp -d)"
-  opts=(-qq -o "Dir::State::Lists=$apt/lists" -o "Dir::Cache=$apt" -o Debug::NoLocking=1)
-  mkdir -p "$apt/lists/partial" "$apt/archives/partial" ~/.local/opt ~/.local/bin
-  apt-get "${opts[@]}" update &&
-    (cd "$dl" && apt-get "${opts[@]}" download "$pkg") &&
-    mkdir "$dest" && dpkg -x "$dl"/*.deb "$dest" &&
-    ls "$dest/usr/bin/$cmd" &&
-    ln -s "$dest/usr/bin/$cmd" ~/.local/bin/
+  bash -ec '
+    pkg=tree prog=usr/bin/tree   # the package, and the program you want from it
+    apt=~/.cache/apt dest=~/.local/opt/$pkg
+    opts=(-qq -o "Dir::State::Lists=$apt/lists" -o "Dir::Cache=$apt" -o Debug::NoLocking=1)
+    mkdir -p "$apt/lists/partial" "$apt/archives/partial" ~/.local/opt ~/.local/bin
+    new=$(mktemp -d ~/.local/opt/.new.XXXXXX)
+    trap "rm -rf \"$new\"" EXIT
+    cd "$new"
+    apt-get "${opts[@]}" update
+    apt-get "${opts[@]}" download "$pkg"
+    dpkg -x ./*.deb root
+    if ! [ -f "root/$prog" ] || ! [ -x "root/$prog" ]; then
+      echo "$pkg has no working $prog. Its programs:"; find root -type f -perm /111; exit 1
+    fi >&2
+    mv -T root "$dest"
+    ln -s "$dest/$prog" ~/.local/bin/
+  '
   ```
 
-  `mkdir` stops if the package is already unpacked (link the program from there), and `ln` stops if `~/.local/bin` already has that name. Do not force either: your user or another agent installed what is there. Dependencies do not come along. If `ldd` on the program shows `not found`, unpack those packages too and set `LD_LIBRARY_PATH` for that one command.
+  If `mv` refuses, the package is already unpacked there: run or link its programs from that folder. If `ln` refuses, `~/.local/bin` already has that name, and the new program runs by its full path. Do not force either: your user or another agent installed what is there. After any other error nothing is left behind, so fix the cause and run it again. Dependencies do not come along. If `ldd` on the program shows `not found`, unpack those packages too and set `LD_LIBRARY_PATH` for that one command.
 - If it really needs root, ask your user and say why. What root installs outside `/data` is lost at the next update.
 
 ## Limits

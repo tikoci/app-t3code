@@ -59,7 +59,9 @@ describe("the note", () => {
 		expect(dockerfile).toContain("--mount=type=bind,source=scripts/install-agent-note.ts,target=/tmp/install-agent-note.ts");
 		expect(dockerfile).toContain("bun --no-install /tmp/install-agent-note.ts");
 		// Editing the note must not rerun the network-dependent lock step.
-		expect(dockerfile.indexOf("COPY etc /etc\n")).toBeGreaterThan(dockerfile.indexOf("deb-lock.ts && \\\n"));
+		const lock = dockerfile.indexOf("bun /usr/local/lib/t3app/deb-lock.ts");
+		expect(lock).toBeGreaterThan(-1);
+		expect(dockerfile.indexOf("COPY etc /etc\n")).toBeGreaterThan(lock);
 		// CI's docs-only filter skips *.md, so the note must not be one.
 		const filter = read(".github/workflows/ci.yml").match(/grep -Ev '([^']+)'/)?.[1];
 		expect(filter).toBeDefined();

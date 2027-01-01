@@ -584,11 +584,10 @@ does), or `npx skills` looks for that lock somewhere else.
 By default, Claude Code, Codex and OpenCode sessions start with a short note
 from the image, [`/etc/t3app/agent-note.txt`](etc/t3app/agent-note.txt). It
 says that the agent runs in a container, usually on a router, that `/data` is
-what lasts, how
-to install a missing tool without root, and that it should ask you before it
-changes the host's configuration. Test routers it starts itself with
-quickchr are its own to change. For what is installed right now it points to
-`t3app status`.
+what lasts, how to install a missing tool without root, and that it should ask
+you before it changes the host's configuration. Test routers it starts itself
+with quickchr are its own to change. For the state of the tool groups,
+provider CLIs and skills it points to `t3app status`.
 
 The note comes from system-wide files in the image, so nothing is written to
 your home, and it changes only with the image:
@@ -626,8 +625,8 @@ next update. T3's other providers
 bundle yet; see [issue #15](https://github.com/tikoci/app-t3code/issues/15).
 Plain `git` over HTTPS or SSH works with any forge.
 
-Python has no pip, and a plain `python3 -m venv` fails without it; use uv
-instead. `uv venv` and
+Python has no pip, and a plain `python3 -m venv` fails because Debian's
+`ensurepip` is not installed; use uv instead. `uv venv` and
 `uv sync` create project environments with the image's Python, `uvx <tool>`
 runs a Python CLI in an isolated environment, and `uv tool install` puts its
 command in `/data/.local/bin`. uv's cache (`/data/.cache/uv`) and tool

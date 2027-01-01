@@ -16,9 +16,10 @@ gives them their `-app.<N>` heading.
 
 - Agents now know where they run (#71). By default, Claude Code, Codex and
   OpenCode sessions load a short note from the image: it is a container,
-  usually on a router, `/data` is what lasts, `t3app status` lists what is
-  installed, how to install a missing tool without root, and to ask you before
-  changing the host (not test routers it starts itself with quickchr). It
+  usually on a router, `/data` is what lasts, `t3app status` shows the tool
+  groups, provider CLIs and skills, how to install a missing tool without root,
+  and to ask you before changing the host (not test routers it starts itself
+  with quickchr). It
   comes from `/etc`, so nothing in your home is written or replaced, and your
   own `CLAUDE.md` and `AGENTS.md` still load. In Codex, your own
   `developer_instructions` replace the note. README: "What agents are told
@@ -26,7 +27,7 @@ gives them their `-app.<N>` heading.
 - `fd`, `file`, `patch`, `rsync`, `tmux` and `xz` are in the image (#71):
   basics agents reach for that Debian slim lacks. About 19 MB unpacked. On
   amd64 they don't change the tool groups' payloads. As with any image, newer
-  Debian packages can, and a changed payload is downloaded again.
+  Debian packages can, and a changed payload may need a new download.
 - README "Storage": ext4, Btrfs or XFS for the app disk, and why projects and
   package caches belong on one volume.
 

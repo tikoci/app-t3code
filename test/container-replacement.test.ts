@@ -41,23 +41,34 @@ done
 if command -v tree; then fail "tree is in the image: pick another package"; fi
 sed -n '/^  \`\`\`bash$/,/^  \`\`\`$/p' /etc/t3app/agent-note.txt | sed '1d;$d' > /tmp/recipe.sh
 test -s /tmp/recipe.sh
-bash -euo pipefail /tmp/recipe.sh
+bash /tmp/recipe.sh
 tree --version
+# eval in a condition, as agents' shell tools run it: bash ignores a plain set -e there.
+refuses() { # <the error it must stop with> <sed edit of the recipe>
+	if eval "$(sed "$2" /tmp/recipe.sh)" 2> /tmp/error; then fail "went through: $1"; fi
+	grep -qF -- "$1" /tmp/error || { cat /tmp/error >&2; fail "stopped for another reason than: $1"; }
+}
 # A second run leaves the unpacked program alone, even one changed since.
 echo changed > ~/.local/opt/tree/usr/bin/tree
-if bash -euo pipefail /tmp/recipe.sh; then fail "a second run went through"; fi
+refuses "mv: cannot" ""
 grep -qx changed ~/.local/bin/tree
-# It also leaves alone a program the user put in ~/.local/bin.
+# It also leaves alone a program the user put in ~/.local/bin, and keeps its own.
 rm -r ~/.local/opt/tree ~/.local/bin/tree
 echo mine > ~/.local/bin/tree
-if bash -euo pipefail /tmp/recipe.sh; then fail "the recipe replaced a user's program"; fi
-grep -qx mine ~/.local/bin/tree
-# A package without the program links nothing.
+refuses "ln: failed" ""
+~/.local/opt/tree/usr/bin/tree --version
+# A missing program, a link to one in another package and a broken unpack
+# leave nothing behind.
 rm -r ~/.local/opt/tree
-sed 's/cmd=tree/cmd=nope/' /tmp/recipe.sh > /tmp/nope.sh
-if bash -euo pipefail /tmp/nope.sh; then fail "a missing program was linked"; fi
-test -x ~/.local/opt/tree/usr/bin/tree
-if [ -L ~/.local/bin/nope ]; then fail "dangling link"; fi`);
+refuses "tree has no working usr/bin/nope" "s,usr/bin/tree,usr/bin/nope,"
+refuses "python3-minimal has no working usr/bin/python3" "s,pkg=tree prog=usr/bin/tree,pkg=python3-minimal prog=usr/bin/python3,"
+mkdir /tmp/stub
+printf '%s\\n' '#!/bin/sh' 'mkdir -p root/usr/bin; cp /bin/true root/usr/bin/tree; echo "dpkg broke" >&2; exit 2' > /tmp/stub/dpkg
+chmod +x /tmp/stub/dpkg
+PATH="/tmp/stub:$PATH" refuses "dpkg broke" ""
+test -z "$(ls -A ~/.local/opt)"
+test "$(ls -A ~/.local/bin)" = tree
+grep -qx mine ~/.local/bin/tree`);
 	expect(out).toContain("tree v");
 }, 120_000);
 
