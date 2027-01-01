@@ -1,0 +1,29 @@
+#!/bin/bash
+# Network slots: the VM's NICs in the order its config lists them, which is
+# bridge, NAT, user. Earlier slots get the lower route metric, so the default
+# route is the first slot that got a DHCP lease. A missing slot changes nothing.
+set -eu
+mkdir -p /run/systemd/network
+metric=100 mdns=yes
+for path in $(for n in /sys/class/net/*; do [ -e "$n/device" ] && readlink -f "$n"; done | sort -V); do
+	name=${path##*/}
+	cat > "/run/systemd/network/10-slot-$metric.network" <<NET
+[Match]
+Name=$name
+[Link]
+RequiredForOnline=no
+[Network]
+DHCP=yes
+MulticastDNS=$mdns
+[DHCPv4]
+# The machine ID comes from the bundle's UUID, which every download shares.
+ClientIdentifier=mac
+RouteMetric=$metric
+UseDomains=yes
+[IPv6AcceptRA]
+RouteMetric=$metric
+NET
+	metric=$((metric + 100))
+	# The user slot's 10.0.2.x is unreachable from outside: don't advertise it.
+	[ $metric -lt 300 ] || mdns=no
+done

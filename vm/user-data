@@ -1,0 +1,5 @@
+#cloud-config
+# Build-time only: provision.sh disables cloud-init in the finished image.
+growpart: { mode: auto, devices: [/] }
+runcmd:
+  - [sh, -c, "mkdir -p /run/seed && mount -o ro /dev/disk/by-label/cidata /run/seed && bash /run/seed/provision.sh > /dev/console 2>&1; poweroff"]
