@@ -439,7 +439,7 @@ describe("tool groups: docs and image contract", () => {
 		// bin/install-claude-code downloads Claude's .zst build when zstd is present.
 		expect(DOCKERFILE).toMatch(/^\s+zstd && \\$/m);
 		expect(dockerfileEnv()["UV_PYTHON_DOWNLOADS"]).toBe("manual");
-		for (const name of ["uv", "uvx", "sqlite3", "zstd"]) expect(CORE_CHECKS.map((c) => c.name)).toContain(name);
+		for (const name of ["uv", "uvx", "sqlite3", "zstd", "fd", "file", "patch", "rsync", "tmux", "xz"]) expect(CORE_CHECKS.map((c) => c.name)).toContain(name);
 	});
 
 	test("gh is core: a pinned GitHub CLI release, checked against its checksums file", () => {
