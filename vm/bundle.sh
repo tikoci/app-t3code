@@ -21,13 +21,15 @@ if [ "$backend" = apple ]; then
 	asif "$(stat -f %z "$disk")" "$b/Data/system.asif"
 	# `diskutil image create from` stores the zeros too; skip them instead.
 	dev=$(diskutil image attach --noMount "$b/Data/system.asif" | grep -o '/dev/disk[0-9]*' | head -1)
-	dd if="$disk" of="/dev/r${dev#/dev/}" bs=1m conv=sparse 2>/dev/null
-	cmp "$disk" "/dev/r${dev#/dev/}"
+	raw=/dev/r${dev#/dev/}
+	dd if="$disk" of="$raw" bs=1m conv=sparse 2>/dev/null
+	want=$(openssl sha256 -r < "$disk") got=$(dd if="$raw" bs=1m 2>/dev/null | openssl sha256 -r)
+	[ "$want" = "$got" ] || { echo "the ASIF copy differs from $disk" >&2; exit 1; }
 	diskutil eject "$dev" >/dev/null
 	swift "$here/efi-vars.swift" "$b/Data/efi_vars.fd"
 else
 	ext=qcow2
-	qemu-img convert -c -O qcow2 "$disk" "$b/Data/system.qcow2"
+	qemu-img convert -O qcow2 "$disk" "$b/Data/system.qcow2"
 	qemu-img create -q -f qcow2 "$b/Data/data.qcow2" "${DATA_SIZE:-32G}"
 fi
 

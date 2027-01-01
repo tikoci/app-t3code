@@ -20,7 +20,7 @@ on run argv
 		copy {mode:bridged, address:(item 3 of argv), host interface:(item 2 of argv)} to end of nets
 		set network interfaces of config to nets
 		update configuration of vm with config
-		return "" & (count of network interfaces of configuration of vm) & " adapters"
+		return "" & (count of nets) & " adapters"
 	end tell
 end run
 X

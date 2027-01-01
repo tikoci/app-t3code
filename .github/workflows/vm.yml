@@ -58,7 +58,7 @@ jobs:
         run: |
           vm/bundle.sh out/system.raw qemu out
           cd out
-          zip -qr0 "app-t3code.${{ matrix.uarch }}.qemu.utm.zip" "app-t3code.${{ matrix.uarch }}.qemu.utm"
+          zip -qr1 "app-t3code.${{ matrix.uarch }}.qemu.utm.zip" "app-t3code.${{ matrix.uarch }}.qemu.utm"
           zstd -q -T0 system.raw -o system.raw.zst
           ls -l
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

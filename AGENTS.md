@@ -15,6 +15,7 @@ mirror their place in the image.
 | `bin/` | `/usr/local/bin` | Entry points: `t3app` (the operator command), `t3code-init` (PID 1), `install-claude-code` |
 | `lib/` | `/usr/local/lib/t3app` | Shipped runtime modules: tool groups (catalog, status, payloads, CLI), providers, skills, shared runtime, the harness catalog, image inventory, the build-only `deb-lock.ts`; `lib/groups/` holds payload specs and locks. Its npm runtime dependencies (package.json `dependencies`, exact pins) install beside it as `node_modules` from the frozen `bun.lock` |
 | `client/` | T3's web client, at build time | Deliberate UI overlays (`scripts/install-pairing-help.sh` installs them) |
+| `vm/` | UTM bundles (spike, CI artifacts only) | A small Debian VM that runs the unchanged image: `build.sh` makes the system disk from `rootfs/`, `bundle.sh` wraps it for UTM, `smoke.sh` boots it until T3 answers, `utm.sh` edits a UTM VM's adapters |
 | `scripts/` | never | Build, CI and repo upkeep: freshness, runner inventory, `home-manifest.ts` for CHR runs |
 | `test/` | never | Bun tests, plus the shell smoke tests the image tests run |
 | `docs/notes/`, `docs/research/` | never | Logbook and research topics (Workflow below). Probes sit next to their evidence and are frozen: type-checked and linted, not shell-linted. A probe that imports `lib/` gets mechanical import and path fixes when `lib/` moves; changing what it measures is new research |
