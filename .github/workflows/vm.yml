@@ -80,6 +80,7 @@ jobs:
   # ASIF disks and the EFI variable store can only be made on macOS 26.
   apple:
     needs: disk
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:

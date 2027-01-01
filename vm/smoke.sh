@@ -17,7 +17,7 @@ if [ "$(uname -s)" = Darwin ] && [ "$arch" = amd64 ] && [ "$(uname -m)" = x86_64
 "$@" -accel "$accel" -cpu "$cpu" -smp 4 -m 4096 -display none \
 	-drive file="$work/system.qcow2",if=none,id=sys -device virtio-blk-pci,drive=sys \
 	-drive file="$work/data.qcow2",if=none,id=data -device virtio-blk-pci,drive=data \
-	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:"$port"-:3773 -device virtio-net-pci,netdev=n0 \
+	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:"$port"-:3773 -device virtio-net-pci,netdev=n0,romfile= \
 	-serial "file:$disk.smoke.log" -monitor none &
 qemu=$!
 trap 'kill $qemu 2>/dev/null; rm -rf "$work"' EXIT

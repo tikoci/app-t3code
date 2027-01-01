@@ -47,7 +47,7 @@ echo "building $arch with $accel; console log: $out.log"
 	-device virtio-rng-pci \
 	-drive file="$out",format=raw,if=none,id=sys,cache=unsafe,discard=unmap -device virtio-blk-pci,drive=sys \
 	-drive file="$work/seed.iso",format=raw,if=none,id=seed,readonly=on -device virtio-blk-pci,drive=seed \
-	-netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+	-netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile= \
 	-serial "file:$out.log" -monitor none
 grep -q '^APPLIANCE-BUILD-OK' "$out.log" || { tail -40 "$out.log"; echo "provisioning failed" >&2; exit 1; }
 echo "built $out"
