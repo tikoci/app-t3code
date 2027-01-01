@@ -24,8 +24,9 @@ gives them their `-app.<N>` heading.
   `developer_instructions` replace the note. README: "What agents are told
   about the container".
 - `fd`, `file`, `patch`, `rsync`, `tmux` and `xz` are in the image (#71):
-  basics agents reach for that Debian slim lacks. About 19 MB unpacked; the
-  tool groups' payloads stay the same on amd64, so nothing is downloaded again.
+  basics agents reach for that Debian slim lacks. About 19 MB unpacked. On
+  amd64 they don't change the tool groups' payloads. As with any image, newer
+  Debian packages can, and a changed payload is downloaded again.
 - README "Storage": ext4, Btrfs or XFS for the app disk, and why projects and
   package caches belong on one volume.
 

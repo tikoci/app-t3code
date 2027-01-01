@@ -20,15 +20,15 @@ Do not quietly use a worse tool or skip the step. If you cannot install it, say 
   pkg=tree cmd=tree   # the package, and the program you want from it
   apt="$HOME/.cache/apt" dest="$HOME/.local/opt/$pkg" dl="$(mktemp -d)"
   opts=(-qq -o "Dir::State::Lists=$apt/lists" -o "Dir::Cache=$apt" -o Debug::NoLocking=1)
-  mkdir -p "$apt/lists/partial" "$apt/archives/partial" "$dest" ~/.local/bin
+  mkdir -p "$apt/lists/partial" "$apt/archives/partial" ~/.local/opt ~/.local/bin
   apt-get "${opts[@]}" update &&
     (cd "$dl" && apt-get "${opts[@]}" download "$pkg") &&
-    dpkg -x "$dl"/*.deb "$dest" &&
+    mkdir "$dest" && dpkg -x "$dl"/*.deb "$dest" &&
     ls "$dest/usr/bin/$cmd" &&
     ln -s "$dest/usr/bin/$cmd" ~/.local/bin/
   ```
 
-  `ln` stops if `~/.local/bin` already has that name. Do not force it: that is a program your user or another agent installed. Dependencies do not come along. If `ldd` on the program shows `not found`, unpack those packages too and set `LD_LIBRARY_PATH` for that one command.
+  `mkdir` stops if the package is already unpacked (link the program from there), and `ln` stops if `~/.local/bin` already has that name. Do not force either: your user or another agent installed what is there. Dependencies do not come along. If `ldd` on the program shows `not found`, unpack those packages too and set `LD_LIBRARY_PATH` for that one command.
 - If it really needs root, ask your user and say why. What root installs outside `/data` is lost at the next update.
 
 ## Limits

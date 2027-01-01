@@ -43,16 +43,20 @@ sed -n '/^  \`\`\`bash$/,/^  \`\`\`$/p' /etc/t3app/agent-note.txt | sed '1d;$d' 
 test -s /tmp/recipe.sh
 bash -euo pipefail /tmp/recipe.sh
 tree --version
-# A second run, or a program the user put there, is left alone.
-if bash -euo pipefail /tmp/recipe.sh; then fail "a second run replaced the link"; fi
-tree --version >/dev/null
-rm ~/.local/bin/tree
+# A second run leaves the unpacked program alone, even one changed since.
+echo changed > ~/.local/opt/tree/usr/bin/tree
+if bash -euo pipefail /tmp/recipe.sh; then fail "a second run went through"; fi
+grep -qx changed ~/.local/bin/tree
+# It also leaves alone a program the user put in ~/.local/bin.
+rm -r ~/.local/opt/tree ~/.local/bin/tree
 echo mine > ~/.local/bin/tree
 if bash -euo pipefail /tmp/recipe.sh; then fail "the recipe replaced a user's program"; fi
 grep -qx mine ~/.local/bin/tree
 # A package without the program links nothing.
+rm -r ~/.local/opt/tree
 sed 's/cmd=tree/cmd=nope/' /tmp/recipe.sh > /tmp/nope.sh
 if bash -euo pipefail /tmp/nope.sh; then fail "a missing program was linked"; fi
+test -x ~/.local/opt/tree/usr/bin/tree
 if [ -L ~/.local/bin/nope ]; then fail "dangling link"; fi`);
 	expect(out).toContain("tree v");
 }, 120_000);
