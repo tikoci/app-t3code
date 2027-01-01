@@ -3,9 +3,9 @@
 	"private": true,
 	"description": "dev tool group payload (issue #5). Regenerate the lockfile with `make dev-lock`.",
 	"dependencies": {
-		"@biomejs/biome": "2.6.5",
-		"cspell": "10.4.0",
-		"markdownlint-cli2": "0.24.0",
-		"typescript": "7.0.2"
+		"@biomejs/biome": "2.6.12",
+		"cspell": "10.7.0",
+		"markdownlint-cli2": "0.25.0",
+		"typescript": "7.1.2"
 	}
 }

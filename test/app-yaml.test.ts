@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import YAML from "js-yaml";
+import * as YAML from "js-yaml";
 import { BROWSER_LIBRARIES, CORE_CHECKS, DEFAULT_TOOL_GROUPS, GROUP_NAMES, GROUPS, NETWORK_PACKAGE_ASSIGNMENT, parseToolGroups } from "../lib/tool-catalog.ts";
 import { buildStatus, formatStatus, groupStatus, type Probe } from "../lib/tool-status.ts";
 
