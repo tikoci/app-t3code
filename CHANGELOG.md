@@ -17,10 +17,10 @@ gives them their `-app.<N>` heading.
 - Agents now know where they run (#71). Every Claude Code, Codex and OpenCode
   session loads a short note from the image: it is a container on a router,
   only `/data` lasts, `t3app status` lists what is installed, how to install a
-  missing tool without root, and to ask you before changing the router. It
-  comes from `/etc`, so nothing in your home is written or replaced, and your
-  own `CLAUDE.md` and `AGENTS.md` still load. README: "What agents are told
-  about the container".
+  missing tool without root, and to ask you before changing the host router
+  (not test routers it starts itself with quickchr). It comes from `/etc`, so
+  nothing in your home is written or replaced, and your own `CLAUDE.md` and
+  `AGENTS.md` still load. README: "What agents are told about the container".
 - `fd`, `file`, `patch`, `rsync`, `tmux` and `xz` are in the image (#71):
   basics agents reach for that Debian slim lacks. About 19 MB unpacked; the
   tool groups' payloads stay the same on amd64, so nothing is downloaded again.

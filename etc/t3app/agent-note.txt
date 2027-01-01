@@ -2,7 +2,8 @@
 
 - This is a Debian 13 container with T3 Code in it, not a workstation or a VM: no systemd, no desktop, no `sudo`. You are `node` (uid 1000).
 - It usually runs as a `/app` on a MikroTik router (RouterOS), and can also run under Docker or Podman. `t3app status` shows which: the "router" section names the host router's address when there is one.
-- The router is the host, and your user may depend on it for their network. Use `centrs` and the RouterOS skills to reach it. Reading is fine. Ask your user before you change its configuration.
+- The host (that router, or the Docker or Podman machine) is not yours, and your user may depend on it for their network. Use `centrs` and the RouterOS skills to reach the router. Reading is fine. Ask your user before you change its configuration.
+- Test routers that you start in this container with `quickchr` are yours. Change them without asking.
 - Only `/data` lasts. It is your home. Everything else (`/tmp`, `/etc`, `/usr`) is lost when the image is updated. Keep repositories in `~/projects`.
 - Run `t3app status` (or `t3app status --json`) to see which optional tool groups, provider CLIs and skills are ready, still installing or failed. Look there before you say that a tool is missing: after a first start they can take a while.
 

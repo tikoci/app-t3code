@@ -585,8 +585,9 @@ Every Claude Code, Codex and OpenCode session starts with a short note from
 the image, [`/etc/t3app/agent-note.txt`](etc/t3app/agent-note.txt). It says
 that the agent runs in a container on a router, that only `/data` lasts, how
 to install a missing tool without root, and that it should ask you before it
-changes the router's configuration. For what is installed right now it
-points to `t3app status`.
+changes the host's configuration. Test routers it starts itself with
+quickchr are its own to change. For what is installed right now it points to
+`t3app status`.
 
 The note comes from system-wide files in the image, so nothing is written to
 your home, and it changes only with the image:
