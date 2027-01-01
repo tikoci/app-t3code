@@ -16,7 +16,8 @@ gives them their `-app.<N>` heading.
 
 - **T3 Code 0.1.18** (#91), from 0.1.17. Telemetry stays off: T3 now has the
   levels Off, Minimal and Full, and the image's setting locks it to Off. A
-  normal stop now exits 0, not 130.
+  normal stop now exits 0, not 130. Back up `/data` before updating if you may
+  want to go back: 0.1.17 refuses to start on a home that 0.1.18 has opened.
 - New provider token `copilot`: GitHub Copilot, which T3 0.1.18 runs natively
   (#91). It is opt-in (`T3APP_PROVIDERS="claude codex copilot"`), takes about
   630 MiB in `/data` once it has run, and T3 leaves it off until you enable it

@@ -59,7 +59,7 @@ export const HARNESSES: Readonly<Record<string, Harness>> = {
 		install: { kind: "npm", package: "@github/copilot" },
 		// 247 in the npm package, 381 that the CLI unpacks into ~/.cache/copilot on its first run (2027-01-01).
 		approxMiB: 628,
-		note: "off in T3 until you enable it in Settings → Providers; a gh login also signs it in",
+		note: "off in T3 until you enable it in Settings → Providers; it can reuse a gh login",
 	},
 	AntigravityDriver: {
 		token: "antigravity",

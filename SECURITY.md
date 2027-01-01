@@ -158,8 +158,9 @@ installed from `/container/shell` by earlier images may be; the
 
 ### Telemetry
 
-The image sets `T3CODE_TELEMETRY_ENABLED=false`. Set it to `true` to opt back
-in to T3's telemetry. Provider CLIs have their own telemetry settings.
+The image sets `T3CODE_TELEMETRY_ENABLED=false`, which locks T3's telemetry to
+Off. The README's settings table says how to opt in. Provider CLIs have their
+own telemetry settings.
 
 The `skills` library reports installs to `skills.sh` unless told not to.
 The image's skill imports pass `telemetry: false` on every call and run with

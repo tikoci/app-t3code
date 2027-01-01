@@ -153,7 +153,10 @@ and [workspace folders](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/us
 
 Back up the complete `/data` volume with the app stopped before upgrading
 (databases and their sidecars must be copied together). Keep external project
-volumes in the same backup. Update the installed app in place:
+volumes in the same backup. Going back to an older T3 release needs that
+backup: a new release upgrades T3's database at its first start, and an older
+one then refuses to start (0.1.17 after 0.1.18 does). Update the installed app
+in place:
 
 ```routeros
 /app/update [find where name="t3code"]
@@ -390,7 +393,7 @@ and `providers install` and `skills install|update` refuse with exit 3.
 | Env | Default | Notes |
 |---|---|---|
 | `T3CODE_HOST` / `T3CODE_PORT` | `0.0.0.0` / `3773` | server bind |
-| `T3CODE_TELEMETRY_ENABLED` | `false` (image default and YAML) | locks T3's telemetry to **Off**; set `true` to opt back in and choose the level in T3's settings |
+| `T3CODE_TELEMETRY_ENABLED` | `false` (image default and YAML) | locks T3's telemetry to **Off**. `true` opts in at the level saved in T3, **Minimal** unless you changed it, and `T3CODE_TELEMETRY_TIER=full` beside it gives **Full**. Any of these locks the choice in T3's settings; an empty value leaves it to you there |
 | `T3APP_TOOL_GROUPS` | `capture labs vpn routing dev` (image default and YAML) | optional tool groups; remove names to skip them, `none` for core only; see [below](#optional-tool-groups) |
 | `T3APP_PROVIDERS` | `claude codex` (image default and YAML) | provider CLIs to install into the home; see [Providers](#providers-t3app_providers) |
 | `T3APP_SKILLS` | `tikoci/routeros-skills` (image default and YAML) | agent skills to import into the home at each start; see [Skills](#skills-t3app_skills) |
@@ -410,7 +413,7 @@ token per provider T3 features in its **Add provider** list:
 | `claude` | Claude Code (`claude`) | `install-claude-code`: the stable channel's native build, fetched as its `.zst` (about 99 MiB instead of 280 MiB) and size- and SHA-256-checked against Anthropic's manifest after decompressing, set up with Claude's own `install` (`/data/.local/share/claude/versions/<ver>`, linked from `/data/.local/bin/claude`). Its license forbids baking it into the image | about 280 MiB |
 | `codex` | Codex (`codex`) | `npm install -g @openai/codex` into `/data/.local` | about 437 MiB |
 | `opencode` | OpenCode (`opencode`) | `npm install -g opencode-ai` into `/data/.local` (npm installs both the regular and the `baseline` x64 build) | about 409 MiB |
-| `copilot` | GitHub Copilot (`copilot`) | `npm install -g @github/copilot` into `/data/.local`. T3 leaves it off: enable and sign in from **Settings → Providers → GitHub Copilot** (needs a Copilot plan). If `gh` is signed in, Copilot uses that login | about 247 MiB, plus about 381 MiB it unpacks into `/data/.cache/copilot` on first run |
+| `copilot` | GitHub Copilot (`copilot`) | `npm install -g @github/copilot` into `/data/.local`. T3 leaves it off: enable and sign in from **Settings → Providers → GitHub Copilot** (needs a Copilot plan). Copilot can reuse a `gh` login | about 247 MiB, plus about 381 MiB it unpacks into `/data/.cache/copilot` on first run |
 | `pi` | Pi (`pi`) | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` into `/data/.local` (T3's own install hint) | about 152 MiB |
 | `muse` | Muse Code (`muse`) | Meta's installer (`https://dev.meta.ai/install.sh`, with `MUSE_NO_MODIFY_PATH=1`): a launcher in `/data/.local/bin` | about 396 MiB |
 | `cursor` | Grok Build | nothing to install: Grok Build runs through the Cursor SDK, which ships inside T3. Sign in from **Settings → Providers → Grok Build** (a paid Grok Build plan, or `CURSOR_API_KEY`) | 0 |
