@@ -1,19 +1,27 @@
 #!/bin/bash
-# The second disk holds everything that outlives a system disk update:
+# The data disk holds everything that outlives a system disk update:
 #   /srv/data/t3         the container's /data
 #   /srv/data/appliance  this VM's settings, out of the container's reach
-# Format it only when it is completely blank.
+# It is the one disk labeled t3data. A disk is formatted only if it carries the
+# marker that bundle.sh or `data-disk init` wrote. Anything else fails, and T3
+# does not start, rather than writing to the wrong place.
 set -eu
-root=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -1)
-disk=$(lsblk -dnpo NAME,TYPE,RO | awk -v root="/dev/$root" '$2=="disk" && $3==0 && $1!=root {print $1; exit}')
-mkdir -p /srv/data
-if [ -n "$disk" ]; then
-	if [ -z "$(blkid -o value -s TYPE "$disk" || true)" ] && cmp -s -n 1048576 "$disk" /dev/zero; then
-		mkfs.ext4 -q -L t3data "$disk"
-	fi
-	mount LABEL=t3data /srv/data
-	resize2fs "$disk" >/dev/null 2>&1 || true # the disk may have been enlarged
+marker=T3CODE-DATA-NEW
+fail() { echo "$1" | tee /run/appliance/data-problem >&2; exit 1; }
+mkdir -p /srv/data /run/appliance
+rm -f /run/appliance/data-problem
+mapfile -t found < <(blkid -c /dev/null -t LABEL=t3data -o device)
+if [ ${#found[@]} = 0 ]; then
+	mapfile -t found < <(lsblk -dnpo NAME,TYPE,RO | awk '$2 == "disk" && $3 == 0 {print $1}' | while read -r d; do
+		if [ "$(head -c ${#marker} "$d" | tr -d '\0')" = $marker ]; then echo "$d"; fi
+	done)
+	[ ${#found[@]} -le 1 ] || fail "More than one new data disk: ${found[*]}. Remove all but one."
+	[ ${#found[@]} = 1 ] || fail "No data disk. Add a blank one, then run: data-disk"
+	mkfs.ext4 -q -L t3data "${found[0]}"
 fi
-mkdir -p /srv/data/t3 /srv/data/appliance
+[ ${#found[@]} = 1 ] || fail "More than one data disk: ${found[*]}. Remove all but one."
+mount "${found[0]}" /srv/data || fail "The data disk ${found[0]} does not mount. See: journalctl -u appliance-data"
+# The disk may have been enlarged. A failure here only means less space.
+resize2fs "${found[0]}" || echo "could not grow the file system on ${found[0]}" >&2
+mkdir -p /srv/data/t3 /srv/data/appliance || fail "The data disk ${found[0]} is not writable."
 chown 1000:1000 /srv/data/t3
-if [ "$(cat /srv/data/appliance/lan 2>/dev/null)" = on ]; then lan apply; fi

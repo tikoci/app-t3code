@@ -57,6 +57,24 @@ The trust boundaries, from the outside in:
   network namespace, not the router's, and refuses T3's own port. Turn it
   off in T3 under **Settings → Sharing & access → Preview tunnel**.
 
+### The VM (`vm/`, not released)
+
+The same image also runs in a small Debian VM, so far only as workflow
+artifacts for testing. Its boundaries differ:
+
+- **The VM's console is root, with no password.** Whoever can open it in UTM or
+  Proxmox can mint sign-in links and read everything in `/data`. There is no
+  SSH server and no other login.
+- **T3 answers only the computer that runs the VM** until `lan on` is run in the
+  console. Then anyone on that network can reach T3's sign-in page, over plain
+  HTTP. The VM recognizes its host-only adapters by the MAC prefix the bundle
+  gave them and treats every other adapter as a LAN. An adapter that is switched
+  to another network mode in UTM needs a new MAC address as well.
+- **Agents have `NET_RAW` and `NET_ADMIN` on the VM's network.** They can capture
+  traffic on the networks the VM is bridged to, and change the VM's routes and
+  firewall, including the rule above. They are still `node`, without `sudo`.
+- **The startup pairing token** goes to the VM's journal, which only root reads.
+
 ## Known exposures
 
 ### The startup pairing token in `/container/log`

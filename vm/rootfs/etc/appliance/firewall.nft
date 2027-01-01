@@ -1,0 +1,20 @@
+# Inbound: T3 on the adapters in t3_nics, discovery and ping. Loaded by
+# appliance-firewall, which fills the set. Only this table is replaced, so
+# rules that agents or labs add elsewhere stay.
+# This guards against the network, not against agents: they hold NET_ADMIN on
+# the host network, so they can change these rules.
+table inet appliance {}
+delete table inet appliance
+table inet appliance {
+	set t3_nics { type ifname; }
+	chain input {
+		type filter hook input priority 0; policy drop;
+		iif lo accept
+		# Before the established rule, so closing an adapter cuts open sessions.
+		tcp dport 3773 iifname != @t3_nics drop
+		tcp dport 3773 accept
+		ct state established,related accept
+		meta l4proto { icmp, ipv6-icmp } accept
+		udp dport { 68, 546, 5353, 5678 } accept
+	}
+}

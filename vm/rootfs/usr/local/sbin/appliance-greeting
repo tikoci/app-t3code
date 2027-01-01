@@ -7,6 +7,12 @@ row() { printf '  \e[2m%-9s\e[0m%b\n' "$1" "$2"; }
 printf '\e[H\e[2J\e[3J\n  \e[1mT3 Code\e[0m  coding agents for your network\n\n'
 for i in {1..90}; do
 	curl -fso /dev/null -m 2 http://127.0.0.1:3773/ && break
+	# These two stop T3 from starting at all, so don't wait for it.
+	if systemctl is-failed -q appliance-data; then
+		printf '\r\e[K  \e[33m%s\e[0m\n\n' "$(cat /run/appliance/data-problem)"; exit
+	elif systemctl is-failed -q appliance-firewall; then
+		printf '\r\e[K  \e[33mThe firewall did not load, so T3 was not started.\e[0m See: journalctl -u appliance-firewall\n\n'; exit
+	fi
 	[ "$i" -gt 1 ] || printf '  Starting...'
 	sleep 1
 done
@@ -16,17 +22,17 @@ if [ "$i" = 90 ]; then
 	exit
 fi
 label=Open
-while read -r url; do row "$label" "$(link "$url")"; label=""; done < <(appliance-urls; echo "http://$(hostname).local:3773")
-if [ "$(cat /srv/data/appliance/lan 2>/dev/null)" = on ]; then row LAN "on: other computers can reach the sign-in page"
-elif [ "$(wc -l < /run/appliance/slots)" -gt 1 ]; then row LAN "off: only this computer can open T3"; fi
-if mountpoint -q /srv/data; then row Data "$(df -h --output=avail /srv/data | tail -1 | tr -d ' ') free on the data disk"
-else row Data "\e[33mno data disk: replacing the system disk loses your work\e[0m"; fi
+while read -r url; do row "$label" "$(link "$url")"; label=""; done < <(
+	appliance-urls
+	if appliance-urls | grep -qv 127.0.0.1; then echo "http://$(hostname).local:3773"; fi)
+row LAN "$(lan | sed 's/^LAN access is //')"
+row Data "$(df -h --output=avail /srv/data | tail -1 | tr -d ' ') free on the data disk"
 echo
 row pair "a new sign-in link for a browser"
 row lan "let other computers in: lan on, lan off"
 row t3app "tools, agents and skills: t3app status"
 echo
 # First use: nobody is signed in yet, so offer the link right away.
-if ! podman exec app-t3code t3 auth session list --json 2>/dev/null | grep -q '"sessionId"'; then
+if [ -n "$(appliance-urls)" ] && ! podman exec app-t3code t3 auth session list --json 2>/dev/null | grep -q '"sessionId"'; then
 	read -rp "  Press Enter for your sign-in link. " && pair
 fi

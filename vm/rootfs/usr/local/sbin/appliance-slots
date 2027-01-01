@@ -1,25 +1,24 @@
 #!/bin/bash
-# Network slots: the VM's NICs in the order its config lists them, which is
-# bridge, NAT, user. Earlier slots get the lower route metric, so the default
-# route is the first slot that got a DHCP lease. A missing slot changes nothing.
+# Network slots: the VM's NICs in the order its config lists them (the bundles
+# use bridge, NAT, user). Earlier slots get the lower route metric, so the
+# default route is the first slot that got a DHCP lease.
 #
-# T3 answers on slot 2 (only the VM's host reaches NAT), and on slot 1 when
-# `lan on` was run or when it is the only NIC (Proxmox). /etc/nftables.conf
-# reads the result. Slots added later stay closed.
+# A slot's role comes from its MAC prefix, which bundle.sh assigns. Order
+# proves nothing: adapters can be moved, added and removed. An adapter without
+# a known prefix counts as being on someone's network.
 set -eu
-lan=$(cat /srv/data/appliance/lan 2>/dev/null || echo off)
 mapfile -t nics < <(for n in /sys/class/net/*; do [ -e "$n/device" ] && readlink -f "$n"; done | sort -V)
 mkdir -p /run/systemd/network /run/appliance
-: > /run/appliance/slots; : > /run/appliance/t3.nft
+: > /run/appliance/slots
 slot=0
 for path in "${nics[@]}"; do
-	slot=$((slot + 1)) name=${path##*/} t3=no
-	case $slot in
-	1) if [ "$lan" = on ] || [ ${#nics[@]} = 1 ]; then t3=yes; fi ;;
-	2) t3=yes ;;
+	slot=$((slot + 1)) name=${path##*/} mdns=no
+	case $(cat "$path/address") in
+	02:54:a1:*) role=nat mdns=yes ;; # only the VM's host reaches it
+	02:54:a2:*) role=user ;;         # QEMU user-mode: only the host's port forwards
+	*) role=lan ;;
 	esac
-	echo "$slot $name $t3" >> /run/appliance/slots
-	[ $t3 = no ] || echo "add element inet appliance t3_nics { \"$name\" }" >> /run/appliance/t3.nft
+	echo "$slot $name $role" >> /run/appliance/slots
 	cat > "/run/systemd/network/10-slot-$slot.network" <<NET
 [Match]
 Name=$name
@@ -27,13 +26,15 @@ Name=$name
 RequiredForOnline=no
 [Network]
 DHCP=yes
-# Advertise t3code.local only where T3 answers.
-MulticastDNS=$t3
+# Advertise t3code.local only where T3 answers; \`lan\` turns it on for the LAN.
+MulticastDNS=$mdns
 [DHCPv4]
-# The machine ID comes from the bundle's UUID, which every download shares.
+# Copies of one download share their machine ID, so identify by MAC.
 ClientIdentifier=mac
 RouteMetric=${slot}00
 UseDomains=yes
+[DHCPv6]
+DUIDType=link-layer
 [IPv6AcceptRA]
 RouteMetric=${slot}00
 NET

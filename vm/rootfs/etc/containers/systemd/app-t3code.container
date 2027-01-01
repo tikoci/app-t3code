@@ -1,7 +1,8 @@
 [Unit]
 Description=T3 Code (app-t3code)
-Requires=appliance-data.service
-After=appliance-data.service
+# No data disk or no firewall: no T3.
+Requires=appliance-data.service appliance-firewall.service
+After=appliance-data.service appliance-firewall.service
 
 [Quadlet]
 # T3 must start without an uplink; the default would wait for network-online.

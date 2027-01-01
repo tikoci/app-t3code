@@ -1,6 +1,6 @@
 [Unit]
 Description=Mount the persistent data disk
-After=local-fs.target
+After=local-fs.target systemd-udev-settle.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes

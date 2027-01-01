@@ -9,5 +9,7 @@ RequiredForOnline=no
 DHCP=yes
 [DHCPv4]
 RouteMetric=1000
+[DHCPv6]
+DUIDType=link-layer
 [IPv6AcceptRA]
 RouteMetric=1000

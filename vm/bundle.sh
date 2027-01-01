@@ -10,30 +10,52 @@ here=$(cd "$(dirname "$0")" && pwd)
 arch=${BUILD_ARCH:-amd64}
 case $arch in amd64) uarch=x86_64 target=q35 ;; arm64) uarch=aarch64 target=virt ;; esac
 name=app-t3code.$uarch.$backend
-b=$outdir/$name.utm
-[ ! -e "$b" ] || { echo "$b exists" >&2; exit 1; }
+final=$outdir/$name.utm
+[ ! -e "$final" ] || { echo "$final exists" >&2; exit 1; }
+# Built under another name, so a failed run leaves no half bundle behind.
+b=$outdir/.$name.partial dev=
+cleanup() {
+	[ -z "$dev" ] || diskutil eject "$dev" >/dev/null
+	rm -rf "$b"
+}
+trap cleanup EXIT
+rm -rf "$b"
 mkdir -p "$b/Data"
 
+# appliance-data formats only a disk that starts with this marker.
+marker=T3CODE-DATA-NEW
 asif() { diskutil image create blank --fs none --format ASIF --size "$1" "$2" >/dev/null; }
+attach() { # sets dev and raw
+	dev=$(diskutil image attach --noMount "$1" | grep -o '/dev/disk[0-9]*' | head -1)
+	raw=/dev/r${dev#/dev/}
+}
+eject() { diskutil eject "$dev" >/dev/null; dev=; }
 if [ "$backend" = apple ]; then
 	ext=asif
 	asif "${DATA_SIZE:-32G}" "$b/Data/data.asif"
+	attach "$b/Data/data.asif"
+	printf %s "$marker" | dd of="$raw" bs=4096 conv=sync 2>/dev/null
+	eject
 	asif "$(stat -f %z "$disk")" "$b/Data/system.asif"
+	attach "$b/Data/system.asif"
 	# `diskutil image create from` stores the zeros too; skip them instead.
-	dev=$(diskutil image attach --noMount "$b/Data/system.asif" | grep -o '/dev/disk[0-9]*' | head -1)
-	raw=/dev/r${dev#/dev/}
 	dd if="$disk" of="$raw" bs=1m conv=sparse 2>/dev/null
 	want=$(openssl sha256 -r < "$disk") got=$(dd if="$raw" bs=1m 2>/dev/null | openssl sha256 -r)
 	[ "$want" = "$got" ] || { echo "the ASIF copy differs from $disk" >&2; exit 1; }
-	diskutil eject "$dev" >/dev/null
+	eject
 	swift "$here/efi-vars.swift" "$b/Data/efi_vars.fd"
 else
 	ext=qcow2
 	qemu-img convert -O qcow2 "$disk" "$b/Data/system.qcow2"
-	qemu-img create -q -f qcow2 "$b/Data/data.qcow2" "${DATA_SIZE:-32G}"
+	qemu-img create -q -f raw "$b/data.raw" "${DATA_SIZE:-32G}"
+	printf %s "$marker" | dd of="$b/data.raw" conv=notrunc 2>/dev/null
+	qemu-img convert -O qcow2 "$b/data.raw" "$b/Data/data.qcow2"
+	rm "$b/data.raw"
 fi
 
-mac() { od -An -N5 -tx1 /dev/urandom | awk 'NR==1 {printf "02:%s:%s:%s:%s:%s", $1,$2,$3,$4,$5}'; }
+# The prefix tells appliance-slots what the adapter is: a0 bridge, a1 NAT,
+# a2 QEMU user-mode. T3 is closed on everything but a1 and a2 by default.
+mac() { od -An -N3 -tx1 /dev/urandom | awk -v p="02:54:$1" 'NR==1 {printf "%s:%s:%s:%s", p,$1,$2,$3}'; }
 uuid() { uuidgen | tr '[:lower:]' '[:upper:]'; }
 terminal() { # extra keys; SERIAL=Ptty gives tests a device to drive instead of a window
 	[ "${SERIAL:-Terminal}" = Terminal ] || { echo "<dict><key>Mode</key><string>$SERIAL</string>${1:-}</dict>"; return; }
@@ -47,11 +69,11 @@ drive() { # name
 		echo "<dict><key>Identifier</key><string>$(uuid)</string><key>ImageName</key><string>$1</string><key>ImageType</key><string>Disk</string><key>Interface</key><string>VirtIO</string><key>InterfaceVersion</key><integer>1</integer><key>ReadOnly</key><false/></dict>"
 	fi
 }
-nic() { # mode [port-forwards]
+nic() { # role mode [port-forwards]
 	if [ "$backend" = apple ]; then
-		echo "<dict><key>MacAddress</key><string>$(mac)</string><key>Mode</key><string>$1</string></dict>"
+		echo "<dict><key>MacAddress</key><string>$(mac "$1")</string><key>Mode</key><string>$2</string></dict>"
 	else
-		echo "<dict><key>Hardware</key><string>virtio-net-pci</string><key>IsolateFromHost</key><false/><key>MacAddress</key><string>$(mac)</string><key>Mode</key><string>$1</string><key>PortForward</key><array>${2:-}</array></dict>"
+		echo "<dict><key>Hardware</key><string>virtio-net-pci</string><key>IsolateFromHost</key><false/><key>MacAddress</key><string>$(mac "$1")</string><key>Mode</key><string>$2</string><key>PortForward</key><array>${3:-}</array></dict>"
 	fi
 }
 {
@@ -70,7 +92,7 @@ X
 	if [ "$backend" = apple ]; then
 		cat <<X
 <key>Backend</key><string>Apple</string>
-<key>Network</key><array>$(nic Bridged)$(nic Shared)</array>
+<key>Network</key><array>$(nic a0 Bridged)$(nic a1 Shared)</array>
 <key>Serial</key><array>$(terminal)</array>
 <key>System</key><dict><key>Architecture</key><string>$uarch</string>
 <key>Boot</key><dict><key>EfiVariableStoragePath</key><string>efi_vars.fd</string><key>OperatingSystem</key><string>Linux</string><key>UEFIBoot</key><true/></dict>
@@ -83,7 +105,7 @@ X
 		cat <<X
 <key>Backend</key><string>QEMU</string>
 <key>Input</key><dict><key>MaximumUsbShare</key><integer>3</integer><key>UsbBusSupport</key><string>3.0</string><key>UsbSharing</key><false/></dict>
-<key>Network</key><array>$(nic Bridged)$(nic Shared)$(nic Emulated "$fwd")</array>
+<key>Network</key><array>$(nic a0 Bridged)$(nic a1 Shared)$(nic a2 Emulated "$fwd")</array>
 <key>QEMU</key><dict><key>AdditionalArguments</key><array/><key>BalloonDevice</key><false/><key>DebugLog</key><false/><key>Hypervisor</key><true/><key>PS2Controller</key><false/><key>RNGDevice</key><true/><key>RTCLocalTime</key><false/><key>TPMDevice</key><false/><key>TSO</key><false/><key>UEFIBoot</key><true/></dict>
 <key>Serial</key><array>$(terminal "<key>Target</key><string>Auto</string>")</array>
 <key>Sharing</key><dict><key>ClipboardSharing</key><false/><key>DirectoryShareMode</key><string>None</string><key>DirectoryShareReadOnly</key><false/></dict>
@@ -94,4 +116,5 @@ X
 	echo '</dict></plist>'
 } > "$b/config.plist"
 command -v plutil >/dev/null && plutil -lint "$b/config.plist"
-echo "$b"
+mv "$b" "$final"
+echo "$final"

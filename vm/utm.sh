@@ -5,11 +5,13 @@
 #   ./utm.sh add <vm> <en5>       add an adapter bridged to that interface
 #   ./utm.sh macs <vm>            give every adapter a new random MAC address
 #                                 (two copies of one download share theirs)
+# An adapter you switch to another network mode in UTM needs a new address too
+# (Random): the VM trusts the NAT adapter by its address prefix.
 set -eu
-mac() { od -An -N5 -tx1 /dev/urandom | awk 'NR==1 {printf "02:%s:%s:%s:%s:%s", $1,$2,$3,$4,$5}'; }
+mac() { od -An -N5 -tx1 /dev/urandom | awk 'NR==1 {printf "06:%s:%s:%s:%s:%s", $1,$2,$3,$4,$5}'; }
 case ${1:-} in
 nics) exec networksetup -listallhardwareports ;;
-add) [ $# = 3 ] || { sed -n '2,8p' "$0"; exit 2; }
+add) [ $# = 3 ] || { sed -n '2,10p' "$0"; exit 2; }
 	ifconfig "$3" >/dev/null
 	osascript - "$2" "$3" "$(mac)" <<'X' ;;
 on run argv
@@ -24,7 +26,7 @@ on run argv
 	end tell
 end run
 X
-macs) [ $# = 2 ] || { sed -n '2,8p' "$0"; exit 2; }
+macs) [ $# = 2 ] || { sed -n '2,10p' "$0"; exit 2; }
 	osascript - "$2" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" "$(mac)" <<'X' ;;
 on run argv
 	tell application "UTM"
@@ -32,7 +34,11 @@ on run argv
 		set config to configuration of vm
 		set nets to network interfaces of config
 		repeat with i from 1 to count of nets
-			set address of item i of nets to item (i + 1) of argv
+			set old to address of item i of nets
+			set new to item (i + 1) of argv
+			-- keep the prefix that tells the VM what the adapter is
+			if old starts with "02:54:a" then set new to (text 1 thru 8 of old) & (text 9 thru 17 of new)
+			set address of item i of nets to new
 		end repeat
 		set network interfaces of config to nets
 		update configuration of vm with config
@@ -40,5 +46,5 @@ on run argv
 	end tell
 end run
 X
-*) sed -n '2,8p' "$0"; exit 2 ;;
+*) sed -n '2,10p' "$0"; exit 2 ;;
 esac

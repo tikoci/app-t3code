@@ -1,0 +1,10 @@
+# Nothing depends on this unit: if it fails, the LAN stays closed and T3 runs.
+[Unit]
+Description=Apply the LAN access setting
+Requires=appliance-data.service appliance-firewall.service
+After=appliance-data.service appliance-firewall.service systemd-networkd.service systemd-resolved.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lan apply
+[Install]
+WantedBy=multi-user.target

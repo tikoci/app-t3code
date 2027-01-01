@@ -3,6 +3,7 @@
 # let provision.sh turn it into a host for the app-t3code container, power off.
 #   ./build.sh <debian-generic.qcow2> <out.raw>
 # BUILD_ARCH=amd64|arm64 picks the guest; the accelerator follows the host.
+# T3APP_IMAGE names the container image, ideally by digest.
 set -eu
 src=$1 out=$2
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,6 +23,7 @@ if [ "$accel" = tcg ]; then cpu=max; [ "$arch" = amd64 ] || cpu=max,pauth-impdef
 # The seed disk carries cloud-init's files and everything provision.sh needs.
 seed=$work/seed; mkdir "$seed"
 cp "$here/user-data" "$here/provision.sh" "$seed/"
+echo "${T3APP_IMAGE:-ghcr.io/tikoci/app-t3code:0.1}" > "$seed/image"
 echo 'instance-id: app-t3code-vm-build' > "$seed/meta-data"
 cp -R "$here/rootfs" "$work/rootfs"
 help=$work/rootfs/usr/local/share/appliance/routeros-pairing.js

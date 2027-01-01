@@ -14,6 +14,10 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- The pairing page's help panel can carry instructions for another host. The
+  image still shows the RouterOS ones; the VM in `vm/` (a spike, not released)
+  shows its own.
+
 ## 0.1.17-app.341 — 2027-01-01
 
 `sha-f79135b`.

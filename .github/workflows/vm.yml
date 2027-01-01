@@ -17,7 +17,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # One digest for both architectures, even if :0.1 moves during the run.
+  image:
+    runs-on: ubuntu-24.04
+    outputs:
+      ref: ${{ steps.digest.outputs.ref }}
+    steps:
+      - id: digest
+        run: |
+          repo=ghcr.io/tikoci/app-t3code
+          digest=$(docker buildx imagetools inspect "$repo:0.1" --format '{{.Manifest.Digest}}')
+          echo "ref=$repo@$digest" | tee -a "$GITHUB_OUTPUT"
+
   disk:
+    needs: image
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +48,7 @@ jobs:
     timeout-minutes: 90
     env:
       BUILD_ARCH: ${{ matrix.arch }}
+      T3APP_IMAGE: ${{ needs.image.outputs.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install QEMU
@@ -43,15 +57,13 @@ jobs:
           sudo apt-get install -qy --no-install-recommends ${{ matrix.packages }} qemu-utils xorriso zstd zip
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Download Debian
-        run: |
-          base=https://cloud.debian.org/images/cloud/trixie/latest
-          file=debian-13-generic-${BUILD_ARCH}.qcow2
-          curl -fsSLO "$base/$file"
-          curl -fsSL "$base/SHA512SUMS" | grep " $file\$" | sha512sum -c
+        run: vm/fetch-debian.sh debian.qcow2
       - name: Build the system disk
         run: |
           mkdir out
-          time vm/build.sh "debian-13-generic-${BUILD_ARCH}.qcow2" out/system.raw
+          time vm/build.sh debian.qcow2 out/system.raw
+      - name: Check that nothing per-install is left in it
+        run: sudo vm/check-disk.sh out/system.raw
       - name: Boot it and wait for T3
         run: vm/smoke.sh out/system.raw
       - name: Wrap for UTM's QEMU backend

@@ -1,0 +1,14 @@
+[Unit]
+Description=Firewall: where T3 answers
+DefaultDependencies=no
+Requires=appliance-slots.service
+After=appliance-slots.service systemd-modules-load.service
+Wants=network-pre.target
+Before=network-pre.target systemd-networkd.service
+[Service]
+# No ExecStop: stopping this unit must not open anything.
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/appliance-firewall
+[Install]
+WantedBy=multi-user.target
