@@ -25,6 +25,53 @@ async function docker(...args: string[]): Promise<string> {
 	return out.trim();
 }
 
+// Checks the files, not the CLIs: the replacement test below asks the real Codex.
+test.skipIf(!image)("image files: the agent note is in each provider's system config, and its Debian recipe works as node", async () => {
+	const out = await docker("run", "--rm", "--entrypoint", "bash", image as string, "-euo", "pipefail", "-c", `
+fail() { echo "$1" >&2; exit 1; }
+test "$(id -un)" = node
+cmp /etc/claude-code/CLAUDE.md /etc/t3app/agent-note.txt
+bun -e 'const note = await Bun.file("/etc/t3app/agent-note.txt").text();
+const codex = Bun.TOML.parse(await Bun.file("/etc/codex/config.toml").text());
+const opencode = await Bun.file("/etc/opencode/opencode.json").json();
+if (codex.developer_instructions !== note || opencode.instructions[0] !== "/etc/t3app/agent-note.txt") process.exit(1);'
+for path in /data/.claude /data/.codex /data/.config/opencode; do
+	if [ -e "$path" ] || [ -L "$path" ]; then fail "the image wrote $path"; fi
+done
+if command -v tree; then fail "tree is in the image: pick another package"; fi
+sed -n '/^  \`\`\`bash$/,/^  \`\`\`$/p' /etc/t3app/agent-note.txt | sed '1d;$d' > /tmp/recipe.sh
+test -s /tmp/recipe.sh
+bash /tmp/recipe.sh
+tree --version
+# eval in a condition, as agents' shell tools run it: bash ignores a plain set -e there.
+refuses() { # <the error it must stop with> <sed edit of the recipe>
+	if eval "$(sed "$2" /tmp/recipe.sh)" 2> /tmp/error; then fail "went through: $1"; fi
+	grep -qF -- "$1" /tmp/error || { cat /tmp/error >&2; fail "stopped for another reason than: $1"; }
+}
+# A second run leaves the unpacked program alone, even one changed since.
+echo changed > ~/.local/opt/tree/usr/bin/tree
+refuses "mv: cannot" ""
+grep -qx changed ~/.local/bin/tree
+# It also leaves alone a program the user put in ~/.local/bin, and keeps its own.
+rm -r ~/.local/opt/tree ~/.local/bin/tree
+echo mine > ~/.local/bin/tree
+refuses "ln: failed" ""
+~/.local/opt/tree/usr/bin/tree --version
+# A missing program, a link to one in another package and a broken unpack
+# leave nothing behind.
+rm -r ~/.local/opt/tree
+refuses "tree has no working usr/bin/nope" "s,usr/bin/tree,usr/bin/nope,"
+refuses "python3-minimal has no working usr/bin/python3" "s,pkg=tree prog=usr/bin/tree,pkg=python3-minimal prog=usr/bin/python3,"
+mkdir /tmp/stub
+printf '%s\\n' '#!/bin/sh' 'mkdir -p root/usr/bin; cp /bin/true root/usr/bin/tree; echo "dpkg broke" >&2; exit 2' > /tmp/stub/dpkg
+chmod +x /tmp/stub/dpkg
+PATH="/tmp/stub:$PATH" refuses "dpkg broke" ""
+test -z "$(ls -A ~/.local/opt)"
+test "$(ls -A ~/.local/bin)" = tree
+grep -qx mine ~/.local/bin/tree`);
+	expect(out).toContain("tree v");
+}, 120_000);
+
 test.skipIf(!image)("the baked Centrs bootstraps and preserves the encrypted host CDB", async () => {
 	const volume = `app-t3code-centrs-${randomUUID()}`;
 	const fixtures = mkdtempSync(join(tmpdir(), "app-t3code-centrs-"));
@@ -333,6 +380,8 @@ test.skipIf(!image)(
 			expect(await codexReady(300_000)).toMatchObject({ state: "ready", path: "/data/.local/bin/codex" });
 			expect(await run("cat", "/data/.local/state/t3code/providers.log")).toContain("codex: ready");
 			expect(await run("realpath", "/data/.local/bin/codex")).toStartWith("/data/.local/lib/node_modules/@openai/codex/");
+			// The real Codex puts the agent note (#71) in the prompt, offline and signed out.
+			expect(await run("codex", "debug", "prompt-input", "hi")).toContain("You run in the app-t3code container");
 			expect(Bun.spawnSync(["docker", "exec", name, "bash", "-lc", "command -v muse"]).exitCode).not.toBe(0);
 			// Skills (#46): the image default imports tikoci/routeros-skills from
 			// GitHub (anonymous, one repository) into the home in the background.

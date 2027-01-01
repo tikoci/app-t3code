@@ -181,12 +181,16 @@ WORKDIR /
 # Core network tools (issue #5 assignment, see README "Network tool
 # assignment"), the sqlite3 CLI and zstd (bin/install-claude-code downloads
 # Claude's .zst build: about 99 MiB instead of 280). Small user-space clients
-# only; capture, VPN and routing peers belong to optional groups. A separate
+# only; capture, VPN and routing peers belong to optional groups. Also the
+# command-line basics agents reach for and Debian slim lacks (#71): fd, file,
+# patch, rsync, tmux and xz. A separate
 # late layer keeps the heavy layers above cacheable when this list changes.
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bind9-dnsutils \
         ethtool \
+        fd-find \
+        file \
         freeradius-utils \
         iperf3 \
         iproute2 \
@@ -194,12 +198,17 @@ RUN apt-get update && \
         mosquitto-clients \
         mtr-tiny \
         netcat-openbsd \
+        patch \
+        rsync \
         snmp \
         socat \
         sqlite3 \
+        tmux \
         traceroute \
         whois \
+        xz-utils \
         zstd && \
+    ln -s /usr/bin/fdfind /usr/local/bin/fd && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
@@ -250,6 +259,15 @@ RUN curl -fsSL --retry 3 https://download.zerotier.com/contact%40zerotier.com.gp
     HOME=/root bun /usr/local/lib/t3app/deb-lock.ts && \
     rm -f /etc/apt/sources.list.d/zerotier.list /etc/apt/preferences.d/zerotier /usr/share/keyrings/zerotier.asc && \
     rm -rf /var/lib/apt/lists/*
+
+# Agent note (#71): what an agent must know about this container, read by
+# Claude Code, Codex and OpenCode from /etc. Nothing is written into the home,
+# so the user's own instruction files stay theirs. After deb-lock, so that
+# editing the note does not resolve the tool-group locks again.
+COPY etc /etc
+RUN --mount=type=bind,source=scripts/install-agent-note.ts,target=/tmp/install-agent-note.ts \
+    HOME=/root bun --no-install /tmp/install-agent-note.ts && \
+    rm -rf /root/.bun
 
 RUN install -d -o node -g node /usr/share/t3code/inventory
 
