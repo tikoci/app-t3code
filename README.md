@@ -98,6 +98,26 @@ least an 8GB app disk, plus space for projects, browser downloads, and any
 quickchr lab disks. Builds need extra space for intermediate layers and
 loading the finished image.
 
+**Which file system.** ext4 is right for most installs. RouterOS can also
+format `btrfs` and `xfs`, with the Storage package (`rose-storage`)
+installed, and MikroTik lists
+[all three for app disks](https://manual.mikrotik.com/docs/containers/apps/).
+What the other two add for agents is copies that share space: a large
+`cp -r` of a checkout or a VM disk takes almost none until the copy changes.
+The container sees whatever the disk has: on 7.25.3, a shared copy of a
+200 MiB file took no space on XFS and Btrfs, and ext4 refused it. T3 makes
+worktrees with plain `git`, so they don't shrink by themselves. Changing the
+file system means formatting the disk, so choose before the first install.
+`/app` itself was tested here only on ext4.
+
+**Keep projects and caches on one volume.** This saves more than the choice
+of file system, and it is the default: both are in `/data`. uv, Bun and pnpm
+hard-link packages from their cache into each project, and hard links don't
+cross mounts. In a test on ext4, nearly every installed file was a link
+inside one volume, and every file was a full copy when the project was on
+another. So a separate mount for `/data/projects` costs space in every
+checkout, even on the same disk.
+
 ### What survives an image replacement
 
 The existing named volume **`t3code-data:/data`** holds the entire home.
@@ -559,10 +579,34 @@ the skills in its own lock, `/data/.agents/.skill-lock.json`, so
 `npx skills list -g` shows them; leave `XDG_STATE_HOME` unset (the image
 does), or `npx skills` looks for that lock somewhere else.
 
+### What agents are told about the container
+
+Every Claude Code, Codex and OpenCode session starts with a short note from
+the image, [`/etc/t3app/agent-note.txt`](etc/t3app/agent-note.txt). It says
+that the agent runs in a container on a router, that only `/data` lasts, how
+to install a missing tool without root, and that it should ask you before it
+changes the router's configuration. For what is installed right now it
+points to `t3app status`.
+
+The note comes from system-wide files in the image, so nothing is written to
+your home, and it changes only with the image:
+
+| Provider | How it gets the note | Your own instructions |
+|---|---|---|
+| Claude Code | `/etc/claude-code/CLAUDE.md` | `/data/.claude/CLAUDE.md` loads as well |
+| Codex | `developer_instructions` in `/etc/codex/config.toml` | `/data/.codex/AGENTS.md` loads as well. If you set `developer_instructions` in `/data/.codex/config.toml`, yours replaces the note |
+| OpenCode | `instructions` in `/etc/opencode/opencode.json` | `/data/.config/opencode/AGENTS.md` loads as well |
+
+Other providers don't get it. To give one the same facts, point its own
+instruction file at the path above. The note is guidance for the agent, not
+a lock: what an agent can do on the router is set by the
+[RouterOS account](#reach-the-routeros-host-with-centrs) you give it.
+
 ### Installed package inventory
 
 The image includes Debian command-line basics (`bash`, `awk`, `sed`, `grep`,
-`find`, `diff`, `tar`, `gzip`), Git/SSH, the GitHub CLI (`gh`), curl, jq,
+`find`, `diff`, `tar`, `gzip`, `xz`, `patch`, `file`), `fd`, rsync, tmux,
+Git/SSH, the GitHub CLI (`gh`), curl, jq,
 ripgrep, make, the `sqlite3` CLI, zstd, Python 3 with
 [uv](https://docs.astral.sh/uv/) and `uvx`, and Node.js/npm in addition to
 the agent and RouterOS tools below. This is a selected toolset; `make` does
@@ -986,7 +1030,7 @@ boot firmware only (SeaBIOS to "No bootable device", and a 16-byte aarch64
 program that powers the machine off). For a payload group, a file check is a
 path inside the payload, reported through `groups/<group>/current/root/…`.
 Core checks (`t3`, Node, Bun,
-Python with uv/uvx, sqlite3, zstd, Git/SSH, `gh`, centrs, the core network tools
+Python with uv/uvx, sqlite3, zstd, fd, rsync, tmux, Git/SSH, `gh`, centrs, the core network tools
 and the browser's native libraries) are reported separately as `core.state`,
 and each provider's state as `providers` (details: `t3app providers status`). At each start the entrypoint logs warnings and a summary to
 the container log and writes the same JSON to `/tmp/t3code-tools/status.json`.

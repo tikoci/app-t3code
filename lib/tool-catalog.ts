@@ -311,6 +311,7 @@ export const BROWSER_LIBRARIES = ["libnss3.so", "libgbm.so.1", "libasound.so.2",
 /**
  * What the core must provide regardless of selection (presence probes): T3,
  * the language bootstraps (Node, Bun, Python with uv/uvx), sqlite3, zstd,
+ * command-line basics Debian slim lacks (fd to xz below, #71),
  * the browser's native libraries, centrs and the core network tools. Provider
  * CLIs are not core: T3APP_PROVIDERS installs them into the home
  * (providers.ts, #13), and status reports them separately.
@@ -326,6 +327,12 @@ export const CORE_CHECKS: readonly Check[] = [
 	"uvx",
 	"sqlite3",
 	"zstd",
+	"fd",
+	"file",
+	"patch",
+	"rsync",
+	"tmux",
+	"xz",
 	"git",
 	"gh",
 	"ssh",

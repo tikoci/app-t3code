@@ -181,12 +181,16 @@ WORKDIR /
 # Core network tools (issue #5 assignment, see README "Network tool
 # assignment"), the sqlite3 CLI and zstd (bin/install-claude-code downloads
 # Claude's .zst build: about 99 MiB instead of 280). Small user-space clients
-# only; capture, VPN and routing peers belong to optional groups. A separate
+# only; capture, VPN and routing peers belong to optional groups. Also the
+# command-line basics agents reach for and Debian slim lacks (#71): fd, file,
+# patch, rsync, tmux and xz. A separate
 # late layer keeps the heavy layers above cacheable when this list changes.
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bind9-dnsutils \
         ethtool \
+        fd-find \
+        file \
         freeradius-utils \
         iperf3 \
         iproute2 \
@@ -194,12 +198,17 @@ RUN apt-get update && \
         mosquitto-clients \
         mtr-tiny \
         netcat-openbsd \
+        patch \
+        rsync \
         snmp \
         socat \
         sqlite3 \
+        tmux \
         traceroute \
         whois \
+        xz-utils \
         zstd && \
+    ln -s /usr/bin/fdfind /usr/local/bin/fd && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
@@ -229,6 +238,14 @@ RUN HOME=/root bun install --cwd /tmp/t3app-deps --production --frozen-lockfile 
     rm -rf /tmp/t3app-deps /root/.bun /root/.cache
 # lib/ is the shipped runtime (AGENTS.md "Layout"); scripts/ never ships.
 COPY lib /usr/local/lib/t3app
+
+# Agent note (#71): what an agent must know about this container, read by
+# Claude Code, Codex and OpenCode from /etc in every session. Nothing is
+# written into the home, so the user's own instruction files stay theirs.
+COPY etc /etc
+COPY scripts/install-agent-note.ts /tmp/agent-note/
+RUN HOME=/root bun --no-install /tmp/agent-note/install-agent-note.ts && \
+    rm -rf /tmp/agent-note /root/.bun
 
 # Native tool groups (`capture`, `vpn`, `routing`, `labs`) install as
 # Debian-package payloads into the home at runtime, as node. QEMU and its

@@ -14,6 +14,7 @@ mirror their place in the image.
 | `Dockerfile`, `docker-entrypoint.sh`, `profile.sh` | image | The build, the server start, the login-shell PATH |
 | `bin/` | `/usr/local/bin` | Entry points: `t3app` (the operator command), `t3code-init` (PID 1), `install-claude-code` |
 | `lib/` | `/usr/local/lib/t3app` | Shipped runtime modules: tool groups (catalog, status, payloads, CLI), providers, skills, shared runtime, the harness catalog, image inventory, the build-only `deb-lock.ts`; `lib/groups/` holds payload specs and locks. Its npm runtime dependencies (package.json `dependencies`, exact pins) install beside it as `node_modules` from the frozen `bun.lock` |
+| `etc/` | `/etc` | System-wide config for the provider CLIs: the agent note (`t3app/agent-note.txt`, #71) and OpenCode's pointer to it. `scripts/install-agent-note.ts` derives Claude's and Codex's files from the note at build time |
 | `client/` | T3's web client, at build time | Deliberate UI overlays (`scripts/install-pairing-help.sh` installs them) |
 | `scripts/` | never | Build, CI and repo upkeep: freshness, runner inventory, `home-manifest.ts` for CHR runs |
 | `test/` | never | Bun tests, plus the shell smoke tests the image tests run |
@@ -80,7 +81,7 @@ shipped in the image is still reserved; it doesn't exist yet.
 
 Where each suite runs and what it needs. CI's `lint-test` (`ubuntu-24.04`,
 `bun run test`) runs every row above `container-replacement`; the rest need
-an image or a CHR. On macOS, only the first five rows are meaningful today:
+an image or a CHR. On macOS, only the first six rows are meaningful today:
 the others hang or fail rather than skip, because they need Linux tools
 (#30 "CI modularity" tracks gating them).
 
@@ -89,6 +90,7 @@ the others hang or fail rather than skip, because they need Linux tools
 | `app-yaml` | `/app` YAML and store doc, release and Bun/runner pins, selector parsing, docs ↔ image contract | any host | nothing (reads files) |
 | `freshness` | drift checks with GitHub mocked, the README share link | any host | nothing |
 | `pairing-help` | the pairing UI overlay and its install script | any host | `sh` |
+| `agent-note` | the agent note: provider files, its `t3app` commands, build wiring | any host | nothing |
 | `providers` | `T3APP_PROVIDERS` selection, install steps, installer state | any host | fakes; lock via FFI `flock` |
 | `t3app` | the `t3app` CLI: usage errors and exit codes, ignored legacy `T3CODE_*` keys, combined status, background `install` starts and "already running", umask 022 | any host | `sh`; lock via FFI `flock`; skips the start tests as root |
 | `skills` | `T3APP_SKILLS`: token parsing, the clash rule, ownership (`skills.json`), refresh, status, the library's paths and the pins | Linux | fake library backend; the real `skills` package only for its paths (no network) |
@@ -256,6 +258,11 @@ reference. Every area follows these rules:
   `crane config ghcr.io/tikoci/app-t3code:0.1 | jq -r '.config.Labels["org.opencontainers.image.version"]'`.
   Without crane, `gh run list --workflow ci.yml --branch main --event push --json number,attempt,headSha`
   gives the run number and attempt (the run *number*, not its ID).
+- `/app/update` never applies YAML changes, so an entry that needs more than
+  it on an installed app (a new YAML key, volume or secret, or an env key an
+  operator's `environment=` list would lack) ends with a paragraph that
+  starts **On an existing install:** and says why, the steps, what restarts
+  or is lost, and how to check it. Leave it out when `/app/update` is enough.
 - A re-run that rebuilds the image appends the attempt (`0.1.7-app.133.2`),
   so a pushed `-app.` tag never moves.
 - A change to what the container exposes (listeners, logs, tokens,
@@ -350,13 +357,21 @@ reference. Every area follows these rules:
   When probing the library on a dev box, set `HOME` **and** unset or
   redirect `XDG_STATE_HOME`, or it writes the real
   `~/.local/state/skills/.skill-lock.json`.
+- The agent note (`etc/t3app/agent-note.txt`, #71) goes into every session of
+  every agent in the container, so keep it short, and change it when what it
+  says changes (persistence, users, install paths, `t3app` commands). It is a
+  `.txt` because CI treats `*.md` as docs and would not rebuild the image. It
+  reaches the CLIs only through `/etc`; never write it into the home. Codex
+  gets it in `/etc/codex/config.toml`, whose values a user's own config
+  replaces; `managed_config.toml` would replace theirs instead. Plain ASCII
+  only: the build refuses anything else.
 - Background installers (tool groups, providers, skills) log to
   `/data/.local/state/t3code/<name>.log` through the entrypoint's
   `background` helper (append, one rotation at 1 MiB, container-log
   fallback); provider state is `providers.json` and the lock
   `providers.lock` in the same directory.
 - Core bootstrap: uv/uvx come from `ghcr.io/astral-sh/uv:${UV_VER}` (pinned
-  ARG), `UV_PYTHON_DOWNLOADS=manual`; `sqlite3` and `zstd` are in the late
+  ARG), `UV_PYTHON_DOWNLOADS=manual`; `sqlite3`, `zstd` and the command-line basics (`fd`, `file`, `patch`, `rsync`, `tmux`, `xz`) are in the late
   core apt layer (`bin/install-claude-code` fetches Claude's `.zst` build
   with zstd); `gh` is GitHub's release tarball (`GH_VER` ARG,
   checksum-verified; Debian trixie's is 2.46.0) because T3's GitHub provider
