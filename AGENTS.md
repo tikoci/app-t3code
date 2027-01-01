@@ -445,8 +445,9 @@ reference. Every area follows these rules:
   signals instead of catching them, so it always got SIGKILL. PID 1 is
   `bin/t3code-init` (bash: traps and forwards signals, reaps orphans, passes
   the child's status through). Don't put tini, or any init that only
-  blocks and waits for signals, back in front of it. T3's normal signal exit
-  is 130, which RouterOS logs as `error: exited with status 130`. See
+  blocks and waits for signals, back in front of it. T3 exits 0 on
+  a stop since 0.1.18; before, 130, which RouterOS logged as `error: exited
+  with status 130`. See
   `docs/research/2026-11-routeros-sigterm/README.md` (#25).
 - `deviceMode: { enable: ["container"] }` must be set at first boot;
   guest-side `/system/device-mode/update container=yes` never completes.

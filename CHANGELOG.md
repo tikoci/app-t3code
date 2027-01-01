@@ -31,7 +31,8 @@ gives them their `-app.<N>` heading.
 - README "Storage": ext4, Btrfs or XFS for the app disk, and why projects and
   package caches belong on one volume.
 - **T3 Code 0.1.18** (#91), from 0.1.17. Telemetry stays off: T3 now has the
-  levels Off, Minimal and Full, and the image's setting locks it to Off.
+  levels Off, Minimal and Full, and the image's setting locks it to Off. A
+  normal stop now exits 0, not 130.
 - New provider token `copilot`: GitHub Copilot, which T3 0.1.18 runs natively
   (#91). It is opt-in (`T3APP_PROVIDERS="claude codex copilot"`), takes about
   630 MiB in `/data` once it has run, and T3 leaves it off until you enable it
