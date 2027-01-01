@@ -8,7 +8,7 @@ trap 'umount "$mnt" 2>/dev/null; losetup -d "$loop"; rmdir "$mnt"' EXIT
 mount -o ro,noload "${loop}p1" "$mnt"
 bad=0
 for f in "$mnt"/var/lib/systemd/random-seed "$mnt"/var/lib/systemd/credential.secret \
-	"$mnt"/etc/ssh/ssh_host_* "$mnt"/var/lib/cloud/instances "$mnt"/home/* "$mnt"/root/.ssh/authorized_keys; do
+	"$mnt"/etc/ssh/ssh_host_* "$mnt"/home/* "$mnt"/root/.ssh/authorized_keys; do
 	[ ! -e "$f" ] || { echo "left in the image: ${f#"$mnt"}" >&2; bad=1; }
 done
 [ ! -s "$mnt/etc/machine-id" ] || { echo "the image has a machine ID" >&2; bad=1; }

@@ -34,7 +34,7 @@ systemctl disable ssh 2>/dev/null || true
 # The seed service writes a new seed at shutdown, so stop it first.
 systemctl stop systemd-random-seed
 touch /etc/cloud/cloud-init.disabled
-rm -rf /etc/netplan /run/systemd/network/* /var/lib/cloud /etc/ssh/ssh_host_* /var/lib/systemd/random-seed
+rm -rf /etc/netplan /run/systemd/network/* /var/lib/cloud /root/.ssh /etc/ssh/ssh_host_* /var/lib/systemd/random-seed
 : > /etc/machine-id
 passwd -l root
 # Debian's cloud user has sudo; the appliance has no login user.
