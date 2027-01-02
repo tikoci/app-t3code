@@ -12,7 +12,7 @@ apply | status) ;;
 esac
 now=$(cat "$state" 2>/dev/null || echo off)
 if [ "${1:-status}" != status ]; then
-	appliance-firewall
+	appliance-firewall || { echo "The firewall did not take the change. Check with: lan" >&2; exit 1; }
 	# The name t3code.local is a convenience: the firewall is what counts.
 	mdns=no; [ "$now" = off ] || mdns=yes
 	[ -z "$nic" ] || resolvectl mdns "$nic" "$mdns" || echo "could not set t3code.local on $nic" >&2

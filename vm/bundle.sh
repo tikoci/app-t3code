@@ -13,8 +13,12 @@ name=app-t3code.$uarch.$backend
 final=$outdir/$name.utm
 [ ! -e "$final" ] || { echo "$final exists" >&2; exit 1; }
 # Built under another name, so a failed run leaves no half bundle behind.
-b=$outdir/.$name.partial dev=
+b=$outdir/.$name.partial dev='' attaching=''
 cleanup() {
+	if [ -z "$dev" ] && [ -n "$attaching" ]; then
+		sleep 2 # cancelled while attaching: macOS may still be adding the disk
+		dev=$(hdiutil info | awk -v f="$attaching" '/^image-path/ {p = $0} /^\/dev\/disk/ && index(p, f) {print $1; exit}')
+	fi
 	if [ -n "$dev" ] && ! diskutil eject "$dev" >/dev/null; then
 		echo "$dev is still attached; run: diskutil eject $dev" >&2
 	fi
@@ -30,10 +34,12 @@ mkdir -p "$b/Data"
 marker=T3CODE-DATA-NEW
 asif() { diskutil image create blank --fs none --format ASIF --size "$1" "$2" >/dev/null; }
 attach() { # sets dev and raw
+	attaching=.$name.partial/Data/${1##*/}
 	dev=$(diskutil image attach --noMount "$1" | grep -o '/dev/disk[0-9]*' | head -1)
+	[ -n "$dev" ] || { echo "could not attach $1" >&2; exit 1; }
 	raw=/dev/r${dev#/dev/}
 }
-eject() { diskutil eject "$dev" >/dev/null; dev=; }
+eject() { diskutil eject "$dev" >/dev/null; dev=''; attaching=''; }
 if [ "$backend" = apple ]; then
 	ext=asif
 	asif "${DATA_SIZE:-32G}" "$b/Data/data.asif"

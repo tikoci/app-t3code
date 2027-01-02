@@ -3,7 +3,8 @@
 # adapter when `lan on` was run. Early in boot the data disk, and so the LAN
 # setting, is not there yet: the LAN stays closed until appliance-lan.service.
 set -eu
-rules=$(cat /etc/appliance/firewall.nft) # an unreadable file must fail here, not load nothing
+rules=$(cat /etc/appliance/firewall.nft) # an unreadable or empty file must fail here, not load nothing
+[ -n "$rules" ]
 open=$(awk '$3 == "nat" || $3 == "user" {print $2}' /run/appliance/slots)
 if [ "$(cat /srv/data/appliance/lan 2>/dev/null)" = on ]; then
 	open+=" $(awk '$3 == "lan" {print $2; exit}' /run/appliance/slots)"
@@ -13,5 +14,6 @@ fi
 	for nic in $open; do echo "add element inet appliance t3_nics { \"$nic\" }"; done
 } | nft -f -
 nft list chain inet appliance input | grep -q 'policy drop'
-# shellcheck disable=SC2086 # one name per line
-printf '%s\n' $open > /run/appliance/open
+# Record what the kernel has, then check that it is what was asked for.
+nft list set inet appliance t3_nics | grep -o '"[^"]*"' | tr -d '"' | sort > /run/appliance/open
+[ "$(cat /run/appliance/open)" = "$(for nic in $open; do echo "$nic"; done | sort)" ]

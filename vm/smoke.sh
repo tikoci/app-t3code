@@ -36,6 +36,6 @@ until curl -fso /dev/null -m 5 "http://127.0.0.1:$port/"; do
 	sleep 2
 done
 echo "$arch ($accel): T3 answered after $(($(date +%s) - start))s"
-python3 "$(dirname "$0")/smoke-lan.py" "$work/tty" "$((port + 1))"
+python3 "$(dirname "$0")/smoke-lan.py" "$work/tty" "$((port + 1))" "$port"
 # The pairing page must carry the VM's instructions, not the router's.
-curl -fsS "http://127.0.0.1:$port/routeros-pairing.js" | grep -q 'HOST = "vm"'
+curl -fsS -m 20 "http://127.0.0.1:$port/routeros-pairing.js" | grep -q 'HOST = "vm"'

@@ -5,16 +5,21 @@
 # It is the one disk labeled t3data. A disk is formatted only if it carries the
 # marker that bundle.sh or `data-disk init` wrote. Anything else fails, and T3
 # does not start, rather than writing to the wrong place.
-set -eu
+set -euo pipefail
 marker=T3CODE-DATA-NEW
 fail() { echo "$1" | tee /run/appliance/data-problem >&2; exit 1; }
 mkdir -p /srv/data /run/appliance
 rm -f /run/appliance/data-problem
-mapfile -t ready < <(blkid -c /dev/null -t LABEL=t3data -o device)
-mapfile -t new < <(lsblk -dnpo NAME,TYPE,RO | awk '$2 == "disk" && $3 == 0 {print $1}' | while read -r d; do
-	if [ "$(head -c ${#marker} "$d" | tr -d '\0')" = $marker ]; then echo "$d"; fi
-done)
-found=("${ready[@]}" "${new[@]}")
+# A disk that cannot be read might be the right one, so stop instead of skipping it.
+ready=$(blkid -c /dev/null -t LABEL=t3data -o device) || [ $? = 2 ] || fail "Cannot look for the data disk. See: journalctl -u appliance-data"
+disks=$(lsblk -bdnpo NAME,TYPE,RO,SIZE | awk '$2 == "disk" && $3 == 0 && $4 > 0 && $1 !~ /^\/dev\/fd/ {print $1}')
+new=()
+for d in $disks; do
+	start=$(head -c ${#marker} "$d" | tr -d '\0') || fail "Cannot read $d. Remove or replace it."
+	[ "$start" != $marker ] || new+=("$d")
+done
+found=("${new[@]}")
+for d in $ready; do found+=("$d"); done
 [ ${#found[@]} != 0 ] || fail "No data disk. Add a blank one, then run: data-disk"
 [ ${#found[@]} = 1 ] || fail "More than one data disk: ${found[*]}. Remove all but one."
 if [ ${#new[@]} = 1 ]; then
