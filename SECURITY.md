@@ -76,12 +76,16 @@ artifacts for testing. Its boundaries differ:
   Proxmox can mint sign-in links and read everything in `/data`. There is no
   SSH server and no other login.
 - **T3 answers only the computer that runs the VM** until `lan on` is run in the
-  console. That includes other VMs on the same computer: UTM's Shared network
-  connects them. After `lan on`, anyone on the bridged network can reach T3's
-  sign-in page, over plain HTTP. The VM recognizes its NAT and user-mode
-  adapters by the MAC prefix the bundle gave them and treats every other adapter
-  as a LAN. After switching an adapter to another network mode in UTM, run
-  `vm/utm.sh macs <vm>`.
+  console. In UTM's QEMU mode that includes its other QEMU VMs on the Shared
+  network; in Apple mode macOS keeps VMs apart. After `lan on`, anyone on the
+  bridged network can reach T3's sign-in page, over plain HTTP. The VM
+  recognizes its NAT and user-mode adapters by the MAC prefix the bundle gave
+  them and treats every other adapter as a LAN. After switching an adapter to
+  another network mode in UTM, run `vm/utm.sh macs <vm>`.
+- **UTM's Shared network is the lab network: everything that listens in the VM
+  is open there**, to the same computers as T3 before `lan on`. That includes
+  what agents start, such as dev servers, which often have no password. On the
+  LAN nothing is open until `lan on`, and then only T3.
 - **Copies of one download share a machine ID and, until `vm/utm.sh macs`, their
   MAC addresses.** DHCP uses the MAC address, not the machine ID.
 - **Agents have `NET_RAW` and `NET_ADMIN` on the VM's network.** They can capture
