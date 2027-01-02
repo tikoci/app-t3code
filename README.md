@@ -154,8 +154,8 @@ and [workspace folders](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/us
 Back up the complete `/data` volume with the app stopped before upgrading
 (databases and their sidecars must be copied together). Keep external project
 volumes in the same backup. Going back to an older T3 release needs that
-backup: a new release upgrades T3's database at its first start, and an older
-one then refuses to start (0.1.17 after 0.1.18 does). Update the installed app
+backup: a new release can upgrade T3's database at its first start, and an older
+one may then refuse to start (0.1.17 after 0.1.18 does). Update the installed app
 in place:
 
 ```routeros
@@ -393,7 +393,7 @@ and `providers install` and `skills install|update` refuse with exit 3.
 | Env | Default | Notes |
 |---|---|---|
 | `T3CODE_HOST` / `T3CODE_PORT` | `0.0.0.0` / `3773` | server bind |
-| `T3CODE_TELEMETRY_ENABLED` | `false` (image default and YAML) | locks T3's telemetry to **Off**. `true` opts in at the level saved in T3, **Minimal** unless you changed it, and `T3CODE_TELEMETRY_TIER=full` beside it gives **Full**. Any of these locks the choice in T3's settings; an empty value leaves it to you there |
+| `T3CODE_TELEMETRY_ENABLED` | `false` (image default and YAML) | locks T3's telemetry to **Off**. `true` turns it on, even if you saved **Off** in T3: **Full** if that is what you saved, otherwise **Minimal**. `T3CODE_TELEMETRY_TIER=full` beside `true` gives **Full**. Any of these locks the choice in T3's settings; to choose it there, leave this empty and `T3CODE_TELEMETRY_TIER` unset |
 | `T3APP_TOOL_GROUPS` | `capture labs vpn routing dev` (image default and YAML) | optional tool groups; remove names to skip them, `none` for core only; see [below](#optional-tool-groups) |
 | `T3APP_PROVIDERS` | `claude codex` (image default and YAML) | provider CLIs to install into the home; see [Providers](#providers-t3app_providers) |
 | `T3APP_SKILLS` | `tikoci/routeros-skills` (image default and YAML) | agent skills to import into the home at each start; see [Skills](#skills-t3app_skills) |
