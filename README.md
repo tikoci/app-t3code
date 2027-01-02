@@ -1400,8 +1400,10 @@ A `main` push publishes only the candidate. Its arm64 image then runs the
 container replacement test natively on a GitHub arm64 runner (amd64 already
 ran it before the push), and only then does CI move the release tags onto the
 same manifest, by digest. A failed arm64 run leaves `:0.1` where it was,
-and a run that finishes after `main` has moved on skips promotion, so the
-tags never go back to an older build.
+and a run that finishes after `main` has moved on skips promotion, so CI
+never moves the tags back to an older commit's build. A `workflow_dispatch`
+run, on any branch, builds and tests a candidate and stops there: it may be
+for an older T3 version.
 
 The `/app` YAML references the `:0.1`-style stability tag, and
 `test/app-yaml.test.ts` fails the build if it drifts from
@@ -1468,7 +1470,8 @@ to [centrs](https://github.com/tikoci/centrs/issues) /
 [quickchr](https://github.com/tikoci/quickchr/issues) instead of
 working around it silently. CI (`ci.yml`) lints, tests, builds both arches,
 runs the replacement test on amd64 (every build) and natively on arm64
-(`main` and dispatch only), then promotes the tags (see [Tags](#tags));
+(`main` and dispatch only), then, for a push to `main`, promotes the tags
+(see [Tags](#tags));
 `integration.yml` runs the CHR matrix weekly and on demand (against `:0.1`),
 and after each successful `main` publish (against that commit's
 `:sha-<commit>` candidate, via `APP_T3CODE_IMAGE`).

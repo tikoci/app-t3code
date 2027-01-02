@@ -14,6 +14,11 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+- CI: only a push to `main` moves `:0.1`, `:0` and `:latest` (#103). A manual
+  run for an older T3 version could move them back, and T3 0.1.17 refuses to
+  start on a home that 0.1.18 has opened. Nothing in the image changes, but the
+  merge rebuilds and promotes it.
+
 ## 0.1.17-app.341 — 2027-01-01
 
 `sha-f79135b`.
