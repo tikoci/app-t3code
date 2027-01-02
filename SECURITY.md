@@ -178,8 +178,8 @@ container's environment if skill imports shouldn't use it.
 - Images are built by GitHub Actions and published to
   `ghcr.io/tikoci/app-t3code`. CI pushes `:sha-<commit>` candidates from
   `main` and from manual `workflow_dispatch` runs on any branch, so a
-  `sha-` tag alone does not mean the commit is on `main`. Only a `main` run
-  moves the release tags (`:<version>`, `:0.1`, `:0`, `:latest`) and adds the
+  `sha-` tag alone does not mean the commit is on `main`. Only a push to
+  `main` moves the release tags (`:<version>`, `:0.1`, `:0`, `:latest`) and adds the
   build's own `:<version>-app.<N>`, and only after the arm64
   container-replacement test passes.
 - Build-time downloads are pinned: T3 Code by version, `gh` and the CI linters
