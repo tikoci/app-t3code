@@ -84,8 +84,8 @@ artifacts for testing. Its boundaries differ:
   another network mode in UTM, run `vm/utm.sh macs <vm>`.
 - **UTM's Shared network is the lab network: everything that listens in the VM
   is open there**, to the same computers as T3 before `lan on`. That includes
-  what agents start, such as dev servers, which often have no password. On the
-  LAN nothing is open until `lan on`, and then only T3.
+  what agents start, such as dev servers, which often have no password. The LAN
+  gets only ping, DHCP and discovery (mDNS, MNDP) until `lan on`, and then also T3.
 - **Copies of one download share a machine ID and, until `vm/utm.sh macs`, their
   MAC addresses.** DHCP uses the MAC address, not the machine ID.
 - **Agents have `NET_RAW` and `NET_ADMIN` on the VM's network.** They can capture

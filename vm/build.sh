@@ -35,7 +35,7 @@ note=$work/rootfs/usr/local/share/appliance/agent/etc/t3app/agent-note.txt
 mkdir -p "${note%/*}"
 tools=$(sed -n '/^## If a tool is missing/,/^## Limits/p' "$here/../etc/t3app/agent-note.txt" | sed '$d')
 [ -n "$tools" ] || { echo "etc/t3app/agent-note.txt has no section on missing tools" >&2; exit 1; }
-{ cat "$here/agent-note.txt"; echo "$tools"; } > "$note"
+{ cat "$here/agent-note.txt"; printf '%s\n' "$tools"; } > "$note" # not echo: sh rewrites backslashes
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$work/rootfs" -cf "$seed/rootfs.tar" .
 if command -v hdiutil >/dev/null; then
 	hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o "$work/seed.iso" "$seed"

@@ -11,9 +11,7 @@ token=${link#*token=}
 # DHCP lease. Without a name on this network (QEMU's forward), keep the address.
 app=$link
 if grep -q ' nat$' /run/appliance/slots && [[ $url != *127.0.0.1* ]]; then
-	# resolved's own name: it takes another one if a second VM has t3code.local.
-	name=$(busctl get-property org.freedesktop.resolve1 /org/freedesktop/resolve1 org.freedesktop.resolve1.Manager LLMNRHostname | cut -d'"' -f2)
-	app=http://$name.local:3773/pair#token=$token
+	app=http://$(appliance-name):3773/pair#token=$token
 fi
 href=${app//:/%3A} href=${href//\//%2F} href=${href//#/%23}
 href="t3code://pair?pairingUrl=${href//=/%3D}"

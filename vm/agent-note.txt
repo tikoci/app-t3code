@@ -17,7 +17,7 @@ You see the VM's real adapters, not a container network. `ip -br link` shows the
 | anything else | Bridged: your user's real network (LAN) | Nobody, or T3 Code only after your user ran `lan on` |
 
 - To let your user open something you started, listen on `0.0.0.0`, not on `127.0.0.1`, and give them the address of the Shared adapter and the port. `t3code.local` is that address on a Mac. Dev servers often have no password: say so, and stop them when you are done.
-- On the LAN, connections to you are dropped without an answer. If a test needs a port open there, ask your user.
+- On the LAN you answer ping and discovery (mDNS, MNDP). Other connections to you are dropped without an answer. If a test needs a port open there, ask your user.
 - In UTM's Apple mode macOS keeps VMs on the Shared network apart: only your user's computer reaches you there. If a test needs another VM, say so: the QEMU bundle allows it.
 - Your user's computer is the gateway of the Shared adapter (`ip route show default dev <adapter>`). Programs there are reachable only if they listen on more than `127.0.0.1`.
 - You may use packet capture, raw sockets and `ping`. You also have `NET_ADMIN`, and it counts for the whole VM: a wrong address, route or firewall rule cuts off T3 Code and your own session. Add what a lab needs (TUN, TAP, WireGuard, bridges) under new names, remove it afterwards, and leave the existing adapters, the default routes and the nftables table `inet appliance` alone.
