@@ -14,6 +14,10 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+## 0.1.18-app.362 — 2027-01-02
+
+`sha-775d018`.
+
 - **T3 Code 0.1.18** (#91), from 0.1.17. Telemetry stays off: T3 now has the
   levels Off, Minimal and Full, and the image's setting locks it to Off. A
   normal stop now exits 0, not 130. Back up `/data` before updating if you may
@@ -27,6 +31,11 @@ gives them their `-app.<N>` heading.
   the new payload (about 149 MiB unpacked) in the background at the next start;
   `t3app tools prune` removes the old one.
 - `skills` library 1.13.1, from 1.12.1 (#91).
+
+## 0.1.17-app.360 — 2027-01-02
+
+`sha-e1b9f0d`.
+
 - CI: only a push to `main` moves `:0.1`, `:0` and `:latest` (#103). A manual
   run for an older T3 version could move them back, and T3 0.1.17 refuses to
   start on a home that 0.1.18 has opened. Nothing in the image changes, but the
