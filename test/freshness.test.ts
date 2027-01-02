@@ -48,6 +48,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   CursorDriver,
   FxDriver,
   OpenCodeDriver,
+  CopilotDriver,
   AntigravityDriver,
   KiroDriver,
   PiDriver,

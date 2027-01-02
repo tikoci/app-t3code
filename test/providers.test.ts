@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import YAML from "js-yaml";
+import * as YAML from "js-yaml";
 import { HARNESSES } from "../lib/harnesses.ts";
 import { buildProviderStatus, DEFAULT_PROVIDERS, formatProviderStatus, type InstallEnv, installProviders, installSteps, parseProviders, PROVIDER_TOKENS, PROVIDERS, RETIRED_PROVIDERS, readProviderState, requiredBytes, USAGE } from "../lib/providers.ts";
 import { isSameProcess, kernelFlock, LOCK_EX, LOCK_NB, processStartTicks, stateDir } from "../lib/runtime.ts";
@@ -21,8 +21,8 @@ function provider(token: string) {
 }
 
 describe("T3APP_PROVIDERS selection", () => {
-	test("tokens are the seven providers in T3's main Add provider list", () => {
-		expect([...PROVIDER_TOKENS].sort()).toEqual(["antigravity", "claude", "codex", "cursor", "muse", "opencode", "pi"]);
+	test("tokens are the eight providers T3 features in its Add provider list", () => {
+		expect([...PROVIDER_TOKENS].sort()).toEqual(["antigravity", "claude", "codex", "copilot", "cursor", "muse", "opencode", "pi"]);
 	});
 
 	test("accepts space, + and comma separators, case-insensitively, in catalog order", () => {
@@ -296,6 +296,7 @@ describe("installer", () => {
 			claude: "ready",
 			cursor: "t3-managed",
 			opencode: "not-selected",
+			copilot: "not-selected",
 			antigravity: "not-selected",
 			pi: "not-selected",
 			muse: "not-selected",

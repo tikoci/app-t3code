@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import YAML from "js-yaml";
+import * as YAML from "js-yaml";
 import { BROWSER_LIBRARIES, CORE_CHECKS, DEFAULT_TOOL_GROUPS, GROUP_NAMES, GROUPS, NETWORK_PACKAGE_ASSIGNMENT, parseToolGroups } from "../lib/tool-catalog.ts";
 import { buildStatus, formatStatus, groupStatus, type Probe } from "../lib/tool-status.ts";
 
@@ -196,6 +196,12 @@ describe("release sync", () => {
 				found: [version],
 			});
 		}
+	});
+
+	test("only a push to main promotes: a dispatch can build an older T3CODE_VER", () => {
+		const ci = asRecord(loadYaml(join(import.meta.dir, "..", ".github", "workflows", "ci.yml")));
+		const promote = asRecord(asRecord(ci["jobs"])["promote"]);
+		expect(promote["if"]).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
 	});
 
 	test("integration.yml pins no T3CODE_VER: the checked-out commit's package.json decides", () => {

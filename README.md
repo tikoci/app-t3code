@@ -43,7 +43,7 @@ app disk, so logins, the T3 database, and `~/projects` survive reboots.
 
 ### Preview or edit the YAML
 
-[See in /app YAML Editor](https://tikoci.dev/restraml/tikapp.html?version=latest&yaml=%23+yaml-language-server%3A+%24schema%3Dhttps%3A%2F%2Ftikoci.dev%2Frestraml%2Frouteros-app-yaml-schema.latest.json%0A%23+tikoci%2Fapp-t3code+%E2%80%94+RouterOS+%2Fapp+definition+for+the+T3+Code+server.%0A%23%0A%23+Install+on+the+router+%28production%2C+HTTPS+via+%2Fip%2Fcloud+or+your+own+domain%29%3A%0A%23+++%2Fapp%2Fadd+yaml%3D%3Ccontents-of-this-file%3E+use-https%3Dyes%0A%23+On+CHR+%28including+tikoci%2Fquickchr+labs%29%2C+use+use-https%3Dno+instead.%0A%23%0A%23+Image+tags+track+upstream+T3+Code+stable+releases+only+%28no+nightlies%29%3A%0A%23+ghcr.io%2Ftikoci%2Fapp-t3code%3A%3CT3CODE_VER%3E+with+%3A0.1+%2F+%3A0+%2F+%3Alatest+as%0A%23+stability+aliases.+Pin+the+full+version+in+production%3B+%3A0.1+follows%0A%23+patch+releases.%0A%0Aname%3A+t3code%0Adescr%3A+T3+Code+server+%E2%80%94+agentic+coding+in+the+browser+%28GHCR+build+for+RouterOS%29%0Apage%3A+https%3A%2F%2Fgithub.com%2Ftikoci%2Fapp-t3code%0Acategory%3A+development%0Aurl-path%3A+%2F%0Aservices%3A%0A++t3code%3A%0A++++image%3A+ghcr.io%2Ftikoci%2Fapp-t3code%3A0.1%0A++++ports%3A%0A++++++-+%223773%3A3773%3Aweb%3Atcp%22%0A++++environment%3A%0A++++++HOME%3A+%2Fdata%0A++++++T3CODE_HOME%3A+%2Fdata%2F.t3%0A++++++T3CODE_HOST%3A+0.0.0.0%0A++++++T3CODE_PORT%3A+%223773%22%0A++++++T3CODE_TELEMETRY_ENABLED%3A+%22false%22%0A++++++%23+Optional+tool+groups%2C+installed+into+%2Fdata+in+the+background+after%0A++++++%23+start.+Remove+names+to+skip+them%3B+%22none%22+is+core+only.+On+an+installed%0A++++++%23+app+change+this+with+%2Fapp%2Fset+environment%3D+%28README%29%2C+never+yaml%3D.%0A++++++T3APP_TOOL_GROUPS%3A+%22capture+labs+vpn+routing+dev%22%0A++++++%23+Provider+CLIs+to+install+into+%2Fdata+in+the+background%3A+claude+codex%0A++++++%23+cursor+opencode+antigravity+pi+muse%2C+or+%22none%22.+Same+rules.%0A++++++T3APP_PROVIDERS%3A+%22claude+codex%22%0A++++++%23+Agent+skills+to+import+into+%2Fdata+at+each+start+%28GitHub+owner%2Frepo%2C%0A++++++%23+owner%2Frepo%40skill%2C+owner%2Frepo%23ref%2C+space-separated%29%2C+or+%22none%22.%0A++++++T3APP_SKILLS%3A+%22tikoci%2Frouteros-skills%22%0A++++++%23+The+host+address+and+key+path+are+ordinary+settings.+RouterOS%0A++++++%23+mounts+the+generated+key+separately+as+a+file.%0A++++++T3APP_ROUTEROS_HOST%3A+%22%5BnetworkRouterIP%5D%22%0A++++++CENTRS_CDB_PASSWORD_FILE%3A+%22%2Frun%2Fsecrets%2Ft3code_cdb_key%22%0A++++secrets%3A%0A++++++-+t3code_cdb_key%0A++++volumes%3A%0A++++++%23+Keep+this+name+and+destination+when+upgrading%3A+the+whole+home%2C%0A++++++%23+including+.t3%2Fuserdata%2C+projects%2C+worktrees%2C+and+provider+logins.%0A++++++-+t3code-data%3A%2Fdata%0A++++restart%3A+unless-stopped%0Asecrets%3A%0A++t3code_cdb_key%3A%0Avolumes%3A%0A++t3code-data%3A+%7B%7D%0A) to inspect, validate, or customize
+[See in /app YAML Editor](https://tikoci.dev/restraml/tikapp.html?version=latest&yaml=%23+yaml-language-server%3A+%24schema%3Dhttps%3A%2F%2Ftikoci.dev%2Frestraml%2Frouteros-app-yaml-schema.latest.json%0A%23+tikoci%2Fapp-t3code+%E2%80%94+RouterOS+%2Fapp+definition+for+the+T3+Code+server.%0A%23%0A%23+Install+on+the+router+%28production%2C+HTTPS+via+%2Fip%2Fcloud+or+your+own+domain%29%3A%0A%23+++%2Fapp%2Fadd+yaml%3D%3Ccontents-of-this-file%3E+use-https%3Dyes%0A%23+On+CHR+%28including+tikoci%2Fquickchr+labs%29%2C+use+use-https%3Dno+instead.%0A%23%0A%23+Image+tags+track+upstream+T3+Code+stable+releases+only+%28no+nightlies%29%3A%0A%23+ghcr.io%2Ftikoci%2Fapp-t3code%3A%3CT3CODE_VER%3E+with+%3A0.1+%2F+%3A0+%2F+%3Alatest+as%0A%23+stability+aliases.+Pin+the+full+version+in+production%3B+%3A0.1+follows%0A%23+patch+releases.%0A%0Aname%3A+t3code%0Adescr%3A+T3+Code+server+%E2%80%94+agentic+coding+in+the+browser+%28GHCR+build+for+RouterOS%29%0Apage%3A+https%3A%2F%2Fgithub.com%2Ftikoci%2Fapp-t3code%0Acategory%3A+development%0Aurl-path%3A+%2F%0Aservices%3A%0A++t3code%3A%0A++++image%3A+ghcr.io%2Ftikoci%2Fapp-t3code%3A0.1%0A++++ports%3A%0A++++++-+%223773%3A3773%3Aweb%3Atcp%22%0A++++environment%3A%0A++++++HOME%3A+%2Fdata%0A++++++T3CODE_HOME%3A+%2Fdata%2F.t3%0A++++++T3CODE_HOST%3A+0.0.0.0%0A++++++T3CODE_PORT%3A+%223773%22%0A++++++T3CODE_TELEMETRY_ENABLED%3A+%22false%22%0A++++++%23+Optional+tool+groups%2C+installed+into+%2Fdata+in+the+background+after%0A++++++%23+start.+Remove+names+to+skip+them%3B+%22none%22+is+core+only.+On+an+installed%0A++++++%23+app+change+this+with+%2Fapp%2Fset+environment%3D+%28README%29%2C+never+yaml%3D.%0A++++++T3APP_TOOL_GROUPS%3A+%22capture+labs+vpn+routing+dev%22%0A++++++%23+Provider+CLIs+to+install+into+%2Fdata+in+the+background%3A+claude+codex%0A++++++%23+cursor+opencode+copilot+antigravity+pi+muse%2C+or+%22none%22.+Same+rules.%0A++++++T3APP_PROVIDERS%3A+%22claude+codex%22%0A++++++%23+Agent+skills+to+import+into+%2Fdata+at+each+start+%28GitHub+owner%2Frepo%2C%0A++++++%23+owner%2Frepo%40skill%2C+owner%2Frepo%23ref%2C+space-separated%29%2C+or+%22none%22.%0A++++++T3APP_SKILLS%3A+%22tikoci%2Frouteros-skills%22%0A++++++%23+The+host+address+and+key+path+are+ordinary+settings.+RouterOS%0A++++++%23+mounts+the+generated+key+separately+as+a+file.%0A++++++T3APP_ROUTEROS_HOST%3A+%22%5BnetworkRouterIP%5D%22%0A++++++CENTRS_CDB_PASSWORD_FILE%3A+%22%2Frun%2Fsecrets%2Ft3code_cdb_key%22%0A++++secrets%3A%0A++++++-+t3code_cdb_key%0A++++volumes%3A%0A++++++%23+Keep+this+name+and+destination+when+upgrading%3A+the+whole+home%2C%0A++++++%23+including+.t3%2Fuserdata%2C+projects%2C+worktrees%2C+and+provider+logins.%0A++++++-+t3code-data%3A%2Fdata%0A++++restart%3A+unless-stopped%0Asecrets%3A%0A++t3code_cdb_key%3A%0Avolumes%3A%0A++t3code-data%3A+%7B%7D%0A) to inspect, validate, or customize
 the single-app definition in our sister project, [tikoci/restraml](https://github.com/tikoci/restraml).
 The share link embeds the YAML as a snapshot; the downloads below track the
 current published files. Both YAML files include schema comments for editor validation.
@@ -146,14 +146,17 @@ preserve project records while losing their worktrees or scratch files.
 Do not clear `.t3` during upgrades. Its `runtime`, `tools`, and `caches`
 directories contain downloadable runtimes and caches, but worktrees and
 userdata contain user work. Use T3's
-[storage cleanup settings](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/project-settings.md#storage-cleanup)
+[storage cleanup settings](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/project-settings.md#storage-cleanup)
 to manage disk use. The paths above are grounded in upstream's
-[server path definitions](https://github.com/pingdotgg/t3code/blob/v0.1.17/apps/server/src/config.ts)
-and [workspace folders](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/thread-sidebar.md).
+[server path definitions](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/server/src/config.ts)
+and [workspace folders](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/thread-sidebar.md).
 
 Back up the complete `/data` volume with the app stopped before upgrading
 (databases and their sidecars must be copied together). Keep external project
-volumes in the same backup. Update the installed app in place:
+volumes in the same backup. Going back to an older T3 release needs that
+backup: a new release can upgrade T3's database at its first start, and an older
+one may then refuse to start (0.1.17 after 0.1.18 does). Update the installed app
+in place:
 
 ```routeros
 /app/update [find where name="t3code"]
@@ -237,10 +240,8 @@ centrs devices encrypt &&
 
 If a step fails, the file stays so you can try again. Remove it yourself if
 you give up. Encrypting an open address book leaves its old copy beside it as
-`winbox.cdb.bak.<date>`, still in plain text. If you made
-`winbox.cdb` a symlink, or set `CENTRS_CDB_FILE` in `centrs.env`, add
-`--cdb-file <real path>` to both commands: `centrs devices` replaces a symlink
-with a new file, and ignores that setting.
+`winbox.cdb.bak.<date>`, still in plain text. Both commands also work when
+`winbox.cdb` is a symlink or `centrs.env` sets `CENTRS_CDB_FILE`.
 
 centrs uses these credentials for that address only. Another address, even
 another one of the same router, needs its own record. Keep the account
@@ -392,7 +393,7 @@ and `providers install` and `skills install|update` refuse with exit 3.
 | Env | Default | Notes |
 |---|---|---|
 | `T3CODE_HOST` / `T3CODE_PORT` | `0.0.0.0` / `3773` | server bind |
-| `T3CODE_TELEMETRY_ENABLED` | `false` (image default and YAML) | set `true` to opt back in |
+| `T3CODE_TELEMETRY_ENABLED` | `false` (image default and YAML) | locks T3's telemetry to **Off**. `true` turns it on, even if you saved **Off** in T3: **Full** if that is what you saved, otherwise **Minimal**. `T3CODE_TELEMETRY_TIER=full` beside `true` gives **Full**. Any of these locks the choice in T3's settings; to choose it there, leave this empty and `T3CODE_TELEMETRY_TIER` unset |
 | `T3APP_TOOL_GROUPS` | `capture labs vpn routing dev` (image default and YAML) | optional tool groups; remove names to skip them, `none` for core only; see [below](#optional-tool-groups) |
 | `T3APP_PROVIDERS` | `claude codex` (image default and YAML) | provider CLIs to install into the home; see [Providers](#providers-t3app_providers) |
 | `T3APP_SKILLS` | `tikoci/routeros-skills` (image default and YAML) | agent skills to import into the home at each start; see [Skills](#skills-t3app_skills) |
@@ -405,13 +406,14 @@ and `providers install` and `skills install|update` refuse with exit 3.
 
 No provider CLI is baked into the image. `T3APP_PROVIDERS` picks which ones
 install into the home, in the background after T3 starts, one explicit
-token per provider in T3's main **Add provider** list:
+token per provider T3 features in its **Add provider** list:
 
 | Token | Provider | How it arrives | Size in `/data` (amd64) |
 |---|---|---|---|
 | `claude` | Claude Code (`claude`) | `install-claude-code`: the stable channel's native build, fetched as its `.zst` (about 99 MiB instead of 280 MiB) and size- and SHA-256-checked against Anthropic's manifest after decompressing, set up with Claude's own `install` (`/data/.local/share/claude/versions/<ver>`, linked from `/data/.local/bin/claude`). Its license forbids baking it into the image | about 280 MiB |
 | `codex` | Codex (`codex`) | `npm install -g @openai/codex` into `/data/.local` | about 437 MiB |
 | `opencode` | OpenCode (`opencode`) | `npm install -g opencode-ai` into `/data/.local` (npm installs both the regular and the `baseline` x64 build) | about 409 MiB |
+| `copilot` | GitHub Copilot (`copilot`) | `npm install -g @github/copilot` into `/data/.local`. T3 leaves it off: enable and sign in from **Settings → Providers → GitHub Copilot** (needs a Copilot plan). Copilot can reuse a `gh` login | about 247 MiB, plus about 381 MiB it unpacks into `/data/.cache/copilot` on first run |
 | `pi` | Pi (`pi`) | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` into `/data/.local` (T3's own install hint) | about 152 MiB |
 | `muse` | Muse Code (`muse`) | Meta's installer (`https://dev.meta.ai/install.sh`, with `MUSE_NO_MODIFY_PATH=1`): a launcher in `/data/.local/bin` | about 396 MiB |
 | `cursor` | Grok Build | nothing to install: Grok Build runs through the Cursor SDK, which ships inside T3. Sign in from **Settings → Providers → Grok Build** (a paid Grok Build plan, or `CURSOR_API_KEY`) | 0 |
@@ -431,7 +433,7 @@ How the installs behave:
   PATH. A CLI you installed yourself, or one T3's welcome screen installed,
   always wins and is never replaced.
 - **T3 owns updates afterwards.** These are the same installs a user would
-  make, so T3's **Update now** recognizes them. For an npm install it runs
+  make, so T3's **Update** recognizes them. For an npm install it runs
   `npm install -g` against `/data/.local`; for the others it runs the CLI's
   own updater (`claude update`).
 - **Deselecting deletes nothing.** Removing a token stops future installs.
@@ -473,8 +475,12 @@ Codex also has a second path in T3: **Continue with ChatGPT** downloads
 T3's own managed Codex into `/data/.t3/tools/codex`, separate from the
 `codex` CLI. **Use existing CLI** uses the CLI installed here.
 
-Other T3 drivers (Kiro, fx, and agents from the ACP registry, under
-**Show more** in T3) are not installed by this image. Install them yourself
+The container has no system keychain, so when you sign in to GitHub Copilot,
+T3 asks before Copilot saves its login unencrypted in
+`/data/.copilot/config.json`.
+
+Other T3 drivers (Kiro, fx, and agents from the ACP registry, last in
+**Add provider**) are not installed by this image. Install them yourself
 from a T3 terminal, into `/data/.local/bin` or another directory in the home,
 or [open an issue](https://github.com/tikoci/app-t3code/issues) to ask for a
 token. A token this image does not know is ignored with a warning in the
@@ -725,7 +731,7 @@ still names them logs an unknown-group warning and otherwise works.
 | `labs` | quickchr, QEMU x86/ARM64 emulators, qemu-img, SeaBIOS and ARM64 UEFI firmware | 32.7 MiB → about 309 MiB after pruning firmware (32 packages); quickchr is in the image |
 | `vpn` | WireGuard tools (`wg`, `wg-quick`), strongSwan (`pki`, `swanctl`, charon), OpenVPN, ike-scan, ZeroTier (`zerotier-one`, `zerotier-cli`, `zerotier-idtool`); no tunnel or service starts by default | 6.6 MiB → 22.8 MiB (16 packages) |
 | `routing` | BIRD 2 (`bird`, `birdc`), ndisc6, arping, arp-scan, nftables, conntrack, nmap | 8.3 MiB → 33 MiB (21 packages) |
-| `dev` | TypeScript, CSpell, markdownlint-cli2 and Biome fallbacks; project lockfiles win | npm packages → about 154 MiB |
+| `dev` | TypeScript, CSpell, markdownlint-cli2 and Biome fallbacks; project lockfiles win | npm packages → about 149 MiB |
 
 The `vpn` size was measured from the amd64 image lock on 2026-11-23
 ([PR #61](https://github.com/tikoci/app-t3code/pull/61)).
@@ -1114,8 +1120,8 @@ files, exit codes). `install`, `prune` and `init` run as the home's owner:
 started as root (`/container/shell user=root`, `docker exec -u 0`), they
 re-execute as `node` with `setpriv`, so no payload file becomes root-owned.
 
-The `dev` payload is about 154 MiB on amd64 (TypeScript 7.0.2, CSpell 10.4.0,
-markdownlint-cli2 0.24.0, Biome 2.6.5). Maintainers refresh the pins with
+The `dev` payload is about 149 MiB on amd64 (TypeScript 7.1.2, CSpell 10.7.0,
+markdownlint-cli2 0.25.0, Biome 2.6.12). Maintainers refresh the pins with
 `make dev-lock` after editing `lib/groups/dev/package.json`.
 
 #### Debian-package payloads
@@ -1381,7 +1387,7 @@ workload (agents + browser), not from a datasheet.
 Images track upstream **stable** T3 Code releases only — no nightlies
 (CI still accepts any `T3CODE_VER` input for one-off builds):
 
-- `ghcr.io/tikoci/app-t3code:0.1.17` — exact release
+- `ghcr.io/tikoci/app-t3code:0.1.18` — exact release
 - `ghcr.io/tikoci/app-t3code:0.1`, `:0`, `:latest` — stability aliases
 - `ghcr.io/tikoci/app-t3code:<version>-app.<N>` — one promoted build, never
   moved. `N` is the `ci` workflow's run number. PR and branch runs use
@@ -1400,8 +1406,10 @@ A `main` push publishes only the candidate. Its arm64 image then runs the
 container replacement test natively on a GitHub arm64 runner (amd64 already
 ran it before the push), and only then does CI move the release tags onto the
 same manifest, by digest. A failed arm64 run leaves `:0.1` where it was,
-and a run that finishes after `main` has moved on skips promotion, so the
-tags never go back to an older build.
+and a run that finishes after `main` has moved on skips promotion, so CI
+never moves the tags back to an older commit's build. A `workflow_dispatch`
+run, on any branch, builds and tests a candidate and stops there: it may be
+for an older T3 version.
 
 The `/app` YAML references the `:0.1`-style stability tag, and
 `test/app-yaml.test.ts` fails the build if it drifts from
@@ -1468,7 +1476,8 @@ to [centrs](https://github.com/tikoci/centrs/issues) /
 [quickchr](https://github.com/tikoci/quickchr/issues) instead of
 working around it silently. CI (`ci.yml`) lints, tests, builds both arches,
 runs the replacement test on amd64 (every build) and natively on arm64
-(`main` and dispatch only), then promotes the tags (see [Tags](#tags));
+(`main` and dispatch only), then, for a push to `main`, promotes the tags
+(see [Tags](#tags));
 `integration.yml` runs the CHR matrix weekly and on demand (against `:0.1`),
 and after each successful `main` publish (against that commit's
 `:sha-<commit>` candidate, via `APP_T3CODE_IMAGE`).
