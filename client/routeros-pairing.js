@@ -10,7 +10,11 @@
 //
 // Keep COMMAND in step with README.md "Pairing with the web UI" (a test
 // checks both).
+//
+// HOST picks the instructions. The image ships "routeros"; vm/build.sh ships
+// a copy with "vm" and mounts it over this file, so the image stays the same.
 (() => {
+	const HOST = "routeros";
 	const COMMAND = ':put [/container/shell app-t3code cmd="t3app pairing" as-value]';
 	const PANEL_ID = "routeros-pairing-help";
 
@@ -46,35 +50,51 @@
 		return node;
 	}
 
-	function buildPanel() {
-		const panel = el("section");
-		panel.id = PANEL_ID;
-		panel.setAttribute("aria-label", "Get a pairing token from RouterOS");
-		const style = el("style", css);
-		panel.append(
-			style,
-			el("h2", "Running on MikroTik RouterOS?"),
-			el("p", "Open a RouterOS terminal (WinBox, WebFig or SSH) and run:"),
-		);
-		const row = el("div");
-		row.className = "rph-cmd";
-		// Tab reaches the command and focus selects all of it, so keyboard
-		// users copy it with Ctrl/Cmd+C; no clipboard API (plain HTTP has none).
-		const command = el("code", COMMAND);
-		command.tabIndex = 0;
-		command.addEventListener("focus", () => window.getSelection()?.selectAllChildren(command));
-		row.append(command);
-		panel.append(
-			row,
-			para(
+	const HOSTS = {
+		routeros: {
+			label: "Get a pairing token from RouterOS",
+			title: "Running on MikroTik RouterOS?",
+			where: "Open a RouterOS terminal (WinBox, WebFig or SSH) and run:",
+			command: COMMAND,
+			after: () => [
 				"Paste the value after ",
 				el("code", "Token:"),
 				" into the Pairing token field above, or open the ",
 				el("code", "Pair URL:"),
 				" link if it prints one. A token expires after about five minutes; run the command again for a new one.",
-			),
-			note("Renamed the app? Use its container name (", el("code", "/container/print"), ") in place of ", el("code", "app-t3code"), "."),
-		);
+			],
+			note: () => ["Renamed the app? Use its container name (", el("code", "/container/print"), ") in place of ", el("code", "app-t3code"), "."],
+		},
+		vm: {
+			label: "Get a sign-in link from the VM console",
+			title: "Need a sign-in link?",
+			where: "In the VM's console window (UTM, Proxmox or QEMU), run:",
+			command: "pair",
+			after: () => [
+				"Open the link it prints, or paste the token into the field above. Each link works once and expires after about five minutes; run ",
+				el("code", "pair"),
+				" again for a new one.",
+			],
+			note: () => ["The console needs no password: it belongs to whoever runs the VM."],
+		},
+	};
+
+	function buildPanel() {
+		const host = HOSTS[HOST];
+		const panel = el("section");
+		panel.id = PANEL_ID;
+		panel.setAttribute("aria-label", host.label);
+		const style = el("style", css);
+		panel.append(style, el("h2", host.title), el("p", host.where));
+		const row = el("div");
+		row.className = "rph-cmd";
+		// Tab reaches the command and focus selects all of it, so keyboard
+		// users copy it with Ctrl/Cmd+C; no clipboard API (plain HTTP has none).
+		const command = el("code", host.command);
+		command.tabIndex = 0;
+		command.addEventListener("focus", () => window.getSelection()?.selectAllChildren(command));
+		row.append(command);
+		panel.append(row, para(...host.after()), note(...host.note()));
 		return panel;
 	}
 

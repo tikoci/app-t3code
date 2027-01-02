@@ -1,0 +1,15 @@
+# Adapters that appear while the VM runs (a USB Ethernet dongle): use them, but
+# never prefer them over the slots. Kind=!* leaves agents' veths and VLANs alone.
+[Match]
+Type=ether
+Kind=!*
+[Link]
+RequiredForOnline=no
+[Network]
+DHCP=yes
+[DHCPv4]
+RouteMetric=1000
+[DHCPv6]
+DUIDType=link-layer
+[IPv6AcceptRA]
+RouteMetric=1000

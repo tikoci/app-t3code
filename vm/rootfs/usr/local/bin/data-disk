@@ -1,0 +1,25 @@
+#!/bin/bash
+# data-disk                   show the disks
+# data-disk init /dev/vdb     erase a blank disk and use it for T3's data
+set -euo pipefail
+case ${1:-} in
+"")
+	lsblk -o NAME,SIZE,TYPE,LABEL,MOUNTPOINTS
+	echo; echo "To use a blank disk for T3's data: data-disk init /dev/<name>"
+	exit ;;
+init) disk=${2:?usage: data-disk init /dev/<name>} ;;
+*) sed -n 2,3p "$0" >&2; exit 2 ;;
+esac
+no() { echo "$1" >&2; exit 1; }
+[ "$(lsblk -dno TYPE "$disk")" = disk ] || no "$disk is not a whole disk."
+! mountpoint -q /srv/data || no "This VM already has a data disk."
+[ -z "$(blkid -c /dev/null -t LABEL=t3data -o device)" ] || no "A data disk exists already, but it is not in use. See: journalctl -u appliance-data"
+[ "$(lsblk -no NAME "$disk" | wc -l)" = 1 ] || no "$disk has partitions."
+[ -z "$(wipefs --noheadings "$disk")" ] || no "$disk is not blank. If only an interrupted format left something on it: wipefs -a $disk"
+lsblk -d -o NAME,SIZE,MODEL "$disk"
+read -rp "Everything on $disk will be erased. Type erase to go on: " answer
+[ "$answer" = erase ] || no "Nothing changed."
+printf T3CODE-DATA-NEW | dd of="$disk" conv=fsync status=none
+systemctl reset-failed appliance-data app-t3code 2>/dev/null || true
+systemctl start app-t3code appliance-lan
+echo "T3 is starting with its data on $disk."

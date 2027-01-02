@@ -41,6 +41,13 @@ describe("RouterOS pairing help", () => {
 		expect(helper).toContain('command.addEventListener("focus", () => window.getSelection()?.selectAllChildren(command));');
 	});
 
+	// vm/build.sh swaps this one line, so the image must ship "routeros".
+	test("the image ships the RouterOS instructions, and the VM build can switch them", () => {
+		expect(helper.match(/const HOST = "routeros";/g)).toHaveLength(1);
+		expect(read("vm/build.sh")).toContain('s/const HOST = "routeros";/const HOST = "vm";/');
+		expect(helper).toContain("vm: {");
+	});
+
 	test("the helper parses as a script", () => {
 		expect(() => new Bun.Transpiler({ loader: "js" }).transformSync(helper)).not.toThrow();
 	});

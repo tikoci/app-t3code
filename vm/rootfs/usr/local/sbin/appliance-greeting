@@ -1,0 +1,39 @@
+#!/bin/bash
+# What the VM's console shows at login: where T3 is, and how to get in.
+# shellcheck disable=SC1003 # the backslash ends the OSC 8 hyperlink
+link() { printf '\e]8;;%s\e\\\e[4;36m%s\e[0m\e]8;;\e\\' "$1" "$1"; }
+row() { printf '  \e[2m%-9s\e[0m%b\n' "$1" "$2"; }
+
+printf '\e[H\e[2J\e[3J\n  \e[1mT3 Code\e[0m  coding agents for your network\n\n'
+ready=no
+for i in {1..90}; do
+	if curl -fso /dev/null -m 2 http://127.0.0.1:3773/; then ready=yes; break; fi
+	# These two stop T3 from starting at all, so don't wait for it.
+	if systemctl is-failed -q appliance-data; then
+		printf '\r\e[K  \e[33m%s\e[0m\n\n' "$(cat /run/appliance/data-problem 2>/dev/null || echo "The data disk is not ready. See: journalctl -u appliance-data")"; exit
+	elif systemctl is-failed -q appliance-firewall; then
+		printf '\r\e[K  \e[33mThe firewall did not load, so T3 was not started.\e[0m See: journalctl -u appliance-firewall\n\n'; exit
+	fi
+	[ "$i" -gt 1 ] || printf '  Starting...'
+	sleep 1
+done
+printf '\r\e[K'
+if [ $ready = no ]; then
+	printf '  T3 has not started. See: \e[1mjournalctl -u app-t3code\e[0m\n\n'
+	exit
+fi
+label=Open
+while read -r url; do row "$label" "$(link "$url")"; label=""; done < <(
+	appliance-urls
+	if appliance-urls | grep -qv 127.0.0.1; then echo "http://$(hostname).local:3773"; fi)
+row LAN "$(lan | sed 's/^LAN access is //')"
+row Data "$(df -h --output=avail /srv/data | tail -1 | tr -d ' ') free on the data disk"
+echo
+row pair "a new sign-in link for a browser"
+row lan "let other computers in: lan on, lan off"
+row t3app "tools, agents and skills: t3app status"
+echo
+# First use: nobody is signed in yet, so offer the link right away.
+if [ -n "$(appliance-urls)" ] && ! podman exec app-t3code t3 auth session list --json 2>/dev/null | grep -q '"sessionId"'; then
+	read -rp "  Press Enter for your sign-in link. " && pair
+fi

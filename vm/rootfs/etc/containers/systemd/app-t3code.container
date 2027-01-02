@@ -1,0 +1,26 @@
+[Unit]
+Description=T3 Code (app-t3code)
+# No data disk or no firewall: no T3.
+Requires=appliance-data.service appliance-firewall.service
+After=appliance-data.service appliance-firewall.service
+
+[Quadlet]
+# T3 must start without an uplink; the default would wait for network-online.
+DefaultDependencies=false
+
+[Container]
+ContainerName=app-t3code
+Image=ghcr.io/tikoci/app-t3code:0.1
+Pull=never
+Network=host
+Volume=/srv/data/t3:/data
+# The same pairing help as the image, with instructions for this VM.
+Volume=/usr/local/share/appliance/routeros-pairing.js:/opt/t3code/client/routeros-pairing.js:ro
+AddDevice=/dev/net/tun
+AddDevice=-/dev/kvm
+AddCapability=NET_RAW NET_ADMIN
+StopTimeout=30
+[Service]
+Restart=always
+[Install]
+WantedBy=multi-user.target

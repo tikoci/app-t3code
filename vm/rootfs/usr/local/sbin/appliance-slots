@@ -1,0 +1,41 @@
+#!/bin/bash
+# Network slots: the VM's NICs in the order its config lists them (the bundles
+# use bridge, NAT, user). Earlier slots get the lower route metric, so the
+# default route is the first slot that got a DHCP lease.
+#
+# A slot's role comes from its MAC prefix, which bundle.sh assigns. Order
+# proves nothing: adapters can be moved, added and removed. An adapter without
+# a known prefix counts as being on someone's network.
+set -eu
+mapfile -t nics < <(for n in /sys/class/net/*; do [ -e "$n/device" ] && readlink -f "$n"; done | sort -V)
+mkdir -p /run/systemd/network /run/appliance
+: > /run/appliance/slots
+slot=0
+for path in "${nics[@]}"; do
+	slot=$((slot + 1)) name=${path##*/} mdns=no
+	case $(cat "$path/address") in
+	02:54:a1:*) role=nat mdns=yes ;; # the VM's host, and other VMs on its Shared network
+	02:54:a2:*) role=user ;;         # QEMU user-mode: only the host's port forwards
+	*) role=lan ;;
+	esac
+	echo "$slot $name $role" >> /run/appliance/slots
+	cat > "/run/systemd/network/10-slot-$slot.network" <<NET
+[Match]
+Name=$name
+[Link]
+RequiredForOnline=no
+[Network]
+DHCP=yes
+# Advertise t3code.local only where T3 answers; \`lan\` turns it on for the LAN.
+MulticastDNS=$mdns
+[DHCPv4]
+# Copies of one download share their machine ID, so identify by MAC.
+ClientIdentifier=mac
+RouteMetric=${slot}00
+UseDomains=yes
+[DHCPv6]
+DUIDType=link-layer
+[IPv6AcceptRA]
+RouteMetric=${slot}00
+NET
+done

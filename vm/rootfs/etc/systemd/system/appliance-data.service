@@ -1,0 +1,9 @@
+[Unit]
+Description=Mount the persistent data disk
+After=local-fs.target systemd-udev-settle.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/appliance-data
+[Install]
+WantedBy=multi-user.target
