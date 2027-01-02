@@ -38,9 +38,19 @@ The trust boundaries, from the outside in:
 - **Agents run as the container user.** T3, its agents and its terminals run
   as `node` (uid 1000) with no `sudo`. They can read everything in `/data`,
   including provider logins, `gh` tokens and API keys passed in the
-  environment. The container is not `privileged` by default. Which Linux
-  capabilities and devices a RouterOS container gets is still being measured
-  ([#7](https://github.com/tikoci/app-t3code/issues/7)).
+  environment. The image removes the setuid and setgid bits from its files.
+  `mtr-packet` keeps its `cap_net_raw` file capability, which works only where
+  the container is allowed it. The container is not `privileged` by
+  default. Which Linux capabilities and devices a RouterOS container gets is
+  still being measured ([#7](https://github.com/tikoci/app-t3code/issues/7)).
+- **RouterOS containers come with no security guarantee.** MikroTik's
+  [container page](https://manual.mikrotik.com/docs/containers/#disclaimer)
+  says so, and that an expert "will be able to jailbreak/elevate to root".
+  Running agents as `node` limits accidental changes. Run only code you trust
+  on the router. On RouterOS 7.25.3, each start makes the container's top
+  folder (`/`) writable by every user in it. A root shell in the container
+  trusts files that `node` can change
+  ([#93](https://github.com/tikoci/app-t3code/issues/93)).
 - **The network listener is T3's.** T3 serves HTTP on port 3773, and the
   `/app` YAML maps it through RouterOS. Use `use-https=yes` (RouterOS
   `/ip/cloud` or your own domain) for anything beyond a lab. `use-https=no`
