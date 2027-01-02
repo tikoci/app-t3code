@@ -222,7 +222,8 @@ reference. Every area follows these rules:
   reach the image. To
   build a draft anyway (say, a pre-merge CHR test image),
   `gh workflow run ci.yml --ref <branch>` builds both arches, pushes
-  `:sha-<commit>` and runs the arm64 test (it never promotes off `main`).
+  `:sha-<commit>` and runs the arm64 test. A dispatch never promotes, on
+  `main` either; to rebuild a release, re-run `main`'s newest push run.
 - **The reviewer is a different model from the author.** Claude-authored work
   is reviewed by Codex on `gpt-6.2-sol`. Work that sol authored is reviewed by
   Claude Opus. The owner may swap them depending on credits and rate limits.

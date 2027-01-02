@@ -198,6 +198,12 @@ describe("release sync", () => {
 		}
 	});
 
+	test("only a push to main promotes: a dispatch can build an older T3CODE_VER", () => {
+		const ci = asRecord(loadYaml(join(import.meta.dir, "..", ".github", "workflows", "ci.yml")));
+		const promote = asRecord(asRecord(ci["jobs"])["promote"]);
+		expect(promote["if"]).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+	});
+
 	test("integration.yml pins no T3CODE_VER: the checked-out commit's package.json decides", () => {
 		// A workflow_run uses main's copy of the workflow but tests an older
 		// commit's image, so a version here could disagree with that image.

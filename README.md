@@ -1401,7 +1401,7 @@ container replacement test natively on a GitHub arm64 runner (amd64 already
 ran it before the push), and only then does CI move the release tags onto the
 same manifest, by digest. A failed arm64 run leaves `:0.1` where it was,
 and a run that finishes after `main` has moved on skips promotion, so the
-tags never go back to an older build.
+tags never go back to an older build. A manual run never moves them.
 
 The `/app` YAML references the `:0.1`-style stability tag, and
 `test/app-yaml.test.ts` fails the build if it drifts from
