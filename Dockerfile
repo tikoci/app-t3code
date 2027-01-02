@@ -269,7 +269,7 @@ RUN --mount=type=bind,source=scripts/install-agent-note.ts,target=/tmp/install-a
     HOME=/root bun --no-install /tmp/install-agent-note.ts && \
     rm -rf /root/.bun
 
-# Nothing here needs to change user, so no program keeps a setuid or setgid bit
+# T3, the agents and the tools don't need to change user, so no program keeps a setuid or setgid bit
 # (Debian's su, mount, passwd, ssh-keysign, ...). After the last root step that
 # installs files.
 RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} + && \

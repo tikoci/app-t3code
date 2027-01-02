@@ -72,8 +72,11 @@ grep -qx mine ~/.local/bin/tree`);
 	expect(out).toContain("tree v");
 }, 120_000);
 
-test.skipIf(!image)("image files: no program has a setuid or setgid bit", async () => {
+test.skipIf(!image)("image files: no program has a setuid or setgid bit, and mtr works as node without one", async () => {
 	expect(await docker("run", "--rm", "--network", "none", "--user", "root", "--entrypoint", "find", image as string, "/", "-xdev", "-type", "f", "-perm", "/6000")).toBe("");
+	// mtr-packet needs its cap_net_raw file capability: where setcap fails at
+	// install, Debian's package falls back to setuid, which the image removes.
+	expect(await docker("run", "--rm", "--network", "none", "--entrypoint", "mtr", image as string, "-n", "-r", "-c", "1", "127.0.0.1")).toMatch(/127\.0\.0\.1\s+0\.0%/);
 }, 120_000);
 
 test.skipIf(!image)("the baked Centrs bootstraps and preserves the encrypted host CDB", async () => {

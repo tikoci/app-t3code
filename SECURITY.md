@@ -38,7 +38,9 @@ The trust boundaries, from the outside in:
 - **Agents run as the container user.** T3, its agents and its terminals run
   as `node` (uid 1000) with no `sudo`. They can read everything in `/data`,
   including provider logins, `gh` tokens and API keys passed in the
-  environment. The container is not `privileged` by default. Which Linux
+  environment. No program in the image has a setuid or setgid bit, so none
+  starts with more rights than `node` has, except `mtr-packet`, which has a
+  `cap_net_raw` file capability. The container is not `privileged` by default. Which Linux
   capabilities and devices a RouterOS container gets is still being measured
   ([#7](https://github.com/tikoci/app-t3code/issues/7)).
 - **The network listener is T3's.** T3 serves HTTP on port 3773, and the

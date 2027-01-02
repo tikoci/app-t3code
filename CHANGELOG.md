@@ -15,8 +15,10 @@ gives them their `-app.<N>` heading.
 ## Not yet numbered
 
 - Hardening: no program in the image has a setuid or setgid bit any more
-  (Debian's `su`, `mount`, `passwd` and others had one). Nothing in the image
-  uses them. `user=root` in `/container/shell` works as before.
+  (Debian's `su`, `mount`, `passwd` and others had one). T3, the agents
+  and the tool groups don't need them. OpenSSH host-based login, which is off
+  by default, no longer works as `node`. `user=root` in `/container/shell`
+  works as before.
 
 ## 0.1.18-app.362 — 2027-01-02
 
