@@ -269,7 +269,11 @@ RUN --mount=type=bind,source=scripts/install-agent-note.ts,target=/tmp/install-a
     HOME=/root bun --no-install /tmp/install-agent-note.ts && \
     rm -rf /root/.bun
 
-RUN install -d -o node -g node /usr/share/t3code/inventory
+# Nothing here needs to change user, so no program keeps a setuid or setgid bit
+# (Debian's su, mount, passwd, ssh-keysign, ...). After the last root step that
+# installs files.
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} + && \
+    install -d -o node -g node /usr/share/t3code/inventory
 
 USER node
 

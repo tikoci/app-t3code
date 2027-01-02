@@ -72,6 +72,10 @@ grep -qx mine ~/.local/bin/tree`);
 	expect(out).toContain("tree v");
 }, 120_000);
 
+test.skipIf(!image)("image files: no program has a setuid or setgid bit", async () => {
+	expect(await docker("run", "--rm", "--network", "none", "--user", "root", "--entrypoint", "find", image as string, "/", "-xdev", "-type", "f", "-perm", "/6000")).toBe("");
+}, 120_000);
+
 test.skipIf(!image)("the baked Centrs bootstraps and preserves the encrypted host CDB", async () => {
 	const volume = `app-t3code-centrs-${randomUUID()}`;
 	const fixtures = mkdtempSync(join(tmpdir(), "app-t3code-centrs-"));
