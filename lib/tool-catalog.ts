@@ -289,7 +289,7 @@ export const GROUPS: readonly GroupDef[] = [
 		npm: ["typescript", "cspell", "markdownlint-cli2", "@biomejs/biome"],
 		checks: cmd("tsc", "cspell", "markdownlint-cli2", "biome"),
 		privileges: "None.",
-		// 154 MiB measured for node_modules on amd64 (2026-11-06).
+		// 149 MiB measured for node_modules on amd64 (2027-01-01).
 		approxBytes: 160 * 1024 * 1024,
 		note: "Persistent payload under the home, installed in the background on first selection and reused across container replacement. A project's own node_modules/.bin (bun run, npx) still wins.",
 	},

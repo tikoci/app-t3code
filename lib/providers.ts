@@ -1,11 +1,11 @@
 // T3APP_PROVIDERS: which provider (harness) runtimes this image installs into
-// the home, one explicit token per provider in T3's main Add provider list
+// the home, one explicit token per provider T3 features in its Add provider list
 // (issue #13). Separate from T3APP_TOOL_GROUPS: groups are tools for agents,
 // providers are the agents themselves. The catalog is lib/harnesses.ts.
 //
 // Installs act only while a provider's CLI is missing from PATH and install
 // the way a user would (npm into /data/.local, the vendor's installer, or
-// bin/install-claude-code), so T3's own Update now keeps working and a CLI the
+// bin/install-claude-code), so T3's own Update keeps working and a CLI the
 // user installed always wins. Deselecting never deletes anything. Cursor (Grok
 // Build) and Antigravity are T3's own (a bundled SDK, a runtime T3 downloads):
 // their tokens are accepted and install nothing.
@@ -212,7 +212,7 @@ export function buildProviderStatus(raw: string | undefined | null, which: Which
 		stateDir: dir,
 		notes: [
 			`Unset or empty ${PROVIDERS_ENV} selects the default "${DEFAULT_PROVIDERS}"; "none" installs nothing. Installing is separate from enabling a provider in T3's Settings → Providers.`,
-			"A CLI already on PATH is never replaced or updated here: after the first install, T3's Update now (or the CLI's own updater) owns it.",
+			"A CLI already on PATH is never replaced or updated here: after the first install, T3's Update (or the CLI's own updater) owns it.",
 			"Deselecting a provider deletes nothing: its CLI, login and history stay in /data.",
 		],
 	};
@@ -455,7 +455,7 @@ Selection (${PROVIDERS_ENV})
 
 Rules
   A CLI already on PATH is never replaced: after the first install, T3's
-  Update now or the CLI's own updater owns it. Deselecting deletes nothing.
+  Update or the CLI's own updater owns it. Deselecting deletes nothing.
   install refuses to run as root (exit 3): it installs into the app user's
   home. RouterOS /container/shell runs as that user (node) unless given user=.
 

@@ -112,8 +112,8 @@ the qcow2 *boot* disk. Whether it also covers the data disk that holds
 
 Stop the app first, so nothing writes during the copy. Images from #25 on
 stop gracefully: PID 1 (`t3code-init`) catches TERM and forwards it, and T3
-exits in about 5 s (RouterOS logs `exited with status 130`, T3's normal
-signal exit). A stop that lands before T3 has set its handler (about 40 s
+exits in about 5 s, with status 0 since T3 0.1.18 (before, RouterOS logged
+`exited with status 130`). A stop that lands before T3 has set its handler (about 40 s
 after start on arm64 under TCG) logs `exited with status 143` instead: still
 TERM, not SIGKILL. Older images (PID 1 `tini`) are SIGKILLed at once
 (`signal 15 (Terminated) not caught, kill immediately`). Either way the clone

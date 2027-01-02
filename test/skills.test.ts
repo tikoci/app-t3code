@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import YAML from "js-yaml";
+import * as YAML from "js-yaml";
 import { kernelFlock, LOCK_EX, LOCK_NB } from "../lib/runtime.ts";
 import {
 	buildSkillsStatus,

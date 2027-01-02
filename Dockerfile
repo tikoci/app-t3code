@@ -10,7 +10,7 @@
 #
 # Build:
 #   docker buildx build --platform linux/amd64,linux/arm64 \
-#     --build-arg T3CODE_VER=0.1.17 -t ghcr.io/tikoci/app-t3code:0.1 .
+#     --build-arg T3CODE_VER=0.1.18 -t ghcr.io/tikoci/app-t3code:0.1 .
 # Run (plain HTTP on 3773; terminate TLS in front for remote use):
 #   docker run -p 3773:3773 -v t3code:/data -e PUBLIC_URL=https://t3.example.com ghcr.io/tikoci/app-t3code:0.1
 
@@ -26,7 +26,7 @@ FROM ghcr.io/astral-sh/uv:${UV_VER} AS uv
 FROM node:${NODE_VER}-trixie-slim AS runtime
 
 ARG TARGETARCH
-ARG T3CODE_VER=0.1.17
+ARG T3CODE_VER=0.1.18
 ARG QUICKCHR_VER=next
 ARG CENTRS_VER=next
 ARG GH_VER=2.108.0
@@ -42,8 +42,8 @@ ENV T3CODE_TELEMETRY_ENABLED=false
 # remove names, or set `none` for core only, with /app/set environment=.
 ENV T3APP_TOOL_GROUPS="capture labs vpn routing dev"
 # Provider CLIs to install into the home (lib/providers.ts
-# DEFAULT_PROVIDERS): an explicit list, like the groups above. OpenCode, Pi
-# and Muse are opt-in; Cursor (Grok Build) and Antigravity come with T3.
+# DEFAULT_PROVIDERS): an explicit list, like the groups above. OpenCode,
+# GitHub Copilot, Pi and Muse are opt-in; Cursor (Grok Build) and Antigravity come with T3.
 ENV T3APP_PROVIDERS="claude codex"
 # Agent skills imported into the home at start (lib/skills.ts
 # DEFAULT_SKILLS, #46): GitHub sources in the skills CLI's syntax, refreshed
@@ -131,7 +131,7 @@ WORKDIR /tmp
 
 RUN set -eu; \
     if [ -z "${T3CODE_VER}" ]; then \
-      echo "T3CODE_VER is required (example: 0.1.17)"; \
+      echo "T3CODE_VER is required (example: 0.1.18)"; \
       exit 1; \
     fi; \
     case "${TARGETARCH}" in \

@@ -331,12 +331,12 @@ reference. Every area follows these rules:
 - Not groups: `browser` (its native libraries are core, in the first apt
   layer; T3 launches its own browser, so no relocation or launch hooks) and
   provider CLIs. Providers are `T3APP_PROVIDERS` (`lib/providers.ts`,
-  shipped as `t3app providers`, issue #13): one token per provider in T3's
-  main Add provider list, default `claude codex` (Dockerfile `ENV`, both
+  shipped as `t3app providers`, issue #13): one token per provider T3
+  features in its Add provider list, default `claude codex` (Dockerfile `ENV`, both
   YAMLs and the README; a test ties them). No provider CLI is baked into
   the image. Installs run only while the CLI is missing from PATH and use the
   path a user would (npm into `NPM_CONFIG_PREFIX=/data/.local`, the vendor's
-  `install.sh`, `install-claude-code`), so T3's **Update now** recognizes and
+  `install.sh`, `install-claude-code`), so T3's **Update** recognizes and
   owns them afterwards. Don't pin, shim or wrap provider CLIs: T3 then can't
   prove who owns the install and its updater puts a second copy on PATH.
   Cursor (SDK inside T3) and Antigravity (T3 downloads it into
@@ -448,8 +448,9 @@ reference. Every area follows these rules:
   signals instead of catching them, so it always got SIGKILL. PID 1 is
   `bin/t3code-init` (bash: traps and forwards signals, reaps orphans, passes
   the child's status through). Don't put tini, or any init that only
-  blocks and waits for signals, back in front of it. T3's normal signal exit
-  is 130, which RouterOS logs as `error: exited with status 130`. See
+  blocks and waits for signals, back in front of it. T3 exits 0 on
+  a stop since 0.1.18; before, 130, which RouterOS logged as `error: exited
+  with status 130`. See
   `docs/research/2026-11-routeros-sigterm/README.md` (#25).
 - `deviceMode: { enable: ["container"] }` must be set at first boot;
   guest-side `/system/device-mode/update container=yes` never completes.
