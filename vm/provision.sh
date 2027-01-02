@@ -23,6 +23,11 @@ rm -f /etc/update-motd.d/*
 podman pull -q "$image"
 [ "$image" = "$tag" ] || podman tag "$image" "$tag"
 podman image exists "$tag"
+# Codex takes the agent note inside its config, so let the image's own script write that.
+podman run --rm --network none --user root --entrypoint bun -e HOME=/tmp \
+	-v /run/seed/install-agent-note.ts:/tmp/install-agent-note.ts:ro -v /usr/local/share/appliance/agent:/vm \
+	"$tag" --no-install /tmp/install-agent-note.ts --root /vm
+test -s /usr/local/share/appliance/agent/etc/codex/config.toml
 echo t3code > /etc/hostname
 sed -i 's/^127\.0\.1\.1.*/127.0.1.1 t3code/' /etc/hosts
 systemctl enable systemd-networkd systemd-resolved appliance-slots appliance-firewall appliance-data appliance-lan

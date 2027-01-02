@@ -68,3 +68,18 @@ describe("the note", () => {
 		expect(`etc${NOTE_PATH.slice(4)}`).not.toMatch(new RegExp(filter as string));
 	});
 });
+
+describe("the VM's note", () => {
+	const vmNote = read("vm/agent-note.txt");
+
+	test("is text that Codex's config accepts, and the image's note has the section build.sh adds to it", () => {
+		expect(() => codexConfig(vmNote)).not.toThrow();
+		expect(note).toMatch(/^## If a tool is missing[\s\S]*^## Limits/m);
+	});
+
+	test("names the adapters by the MAC prefixes the VM goes by", () => {
+		const roles = Object.fromEntries([...read("vm/rootfs/usr/local/sbin/appliance-slots").matchAll(/^\t(02:54:a\d):\*\) role=(\w+)/gm)].map((m) => [m[2], m[1]]));
+		expect(vmNote).toContain(`| \`${roles["nat"]}\` | Shared (NAT)`);
+		expect(vmNote).toContain(`| \`${roles["user"]}\` | Port forwards`);
+	});
+});

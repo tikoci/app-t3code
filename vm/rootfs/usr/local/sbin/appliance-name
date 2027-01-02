@@ -1,0 +1,6 @@
+#!/bin/bash
+# The name this VM answers to on the network. Ask resolved, not hostname: it
+# takes another name when a second VM already has t3code.local.
+set -euo pipefail
+name=$(busctl get-property org.freedesktop.resolve1 /org/freedesktop/resolve1 org.freedesktop.resolve1.Manager LLMNRHostname | cut -d'"' -f2)
+echo "${name:-$(hostname)}.local"

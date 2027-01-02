@@ -6,7 +6,13 @@ name: vm
 
 on:
   pull_request:
-    paths: ["vm/**", "client/routeros-pairing.js", ".github/workflows/vm.yml"]
+    paths:
+      - "vm/**"
+      # build.sh copies these into the disk.
+      - "client/routeros-pairing.js"
+      - "etc/t3app/agent-note.txt"
+      - "scripts/install-agent-note.ts"
+      - ".github/workflows/vm.yml"
   workflow_dispatch:
 
 permissions:

@@ -25,11 +25,11 @@ fi
 label=Open
 while read -r url; do row "$label" "$(link "$url")"; label=""; done < <(
 	appliance-urls
-	if appliance-urls | grep -qv 127.0.0.1; then echo "http://$(hostname).local:3773"; fi)
+	if appliance-urls | grep -qv 127.0.0.1; then echo "http://$(appliance-name):3773"; fi)
 row LAN "$(lan | sed 's/^LAN access is //')"
 row Data "$(df -h --output=avail /srv/data | tail -1 | tr -d ' ') free on the data disk"
 echo
-row pair "a new sign-in link for a browser"
+row pair "a new sign-in link for a browser or the desktop app"
 row lan "let other computers in: lan on, lan off"
 row t3app "tools, agents and skills: t3app status"
 echo

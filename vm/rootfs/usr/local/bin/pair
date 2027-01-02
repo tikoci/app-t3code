@@ -1,9 +1,31 @@
 #!/bin/bash
-# Print a one-time link that signs a browser in to T3.
+# Print a one-time link that signs a browser or the T3 Code desktop app in to T3.
 set -euo pipefail
 url=$(appliance-urls | head -1)
 [ -n "$url" ] || { lan; exit 1; }
 out=$(podman exec -e PUBLIC_URL="$url" app-t3code t3app pairing "${1:-VM console}")
 link=$(sed -n 's/^ *Pair URL: *//p' <<<"$out" | tr -d '\r')
 if [ -z "$link" ]; then echo "$out"; exit; fi
-printf '\n  \e[1mSign in\e[0m (works once, for about five minutes):\n\n  \e]8;;%s\e\\\e[4;36m%s\e[0m\e]8;;\e\\\n\n  Or paste this token: %s\n\n' "$link" "$link" "${link#*token=}"
+token=${link#*token=}
+# The desktop app keeps the address, so give it the name, which outlives a new
+# DHCP lease. Without a name on this network (QEMU's forward), keep the address.
+app=$link
+if grep -q ' nat$' /run/appliance/slots && [[ $url != *127.0.0.1* ]]; then
+	app=http://$(appliance-name):3773/pair#token=$token
+fi
+href=${app//:/%3A} href=${href//\//%2F} href=${href//#/%23}
+href="t3code://pair?pairingUrl=${href//=/%3D}"
+# shellcheck disable=SC1003 # the backslash ends the link, it quotes nothing
+a() { printf '\e]8;;%s\e\\\e[4;36m%s\e[0m\e]8;;\e\\' "$1" "$2"; }
+cat <<TEXT
+
+  $(printf '\e[1mSign in\e[0m') (works once, for about five minutes):
+
+  Browser      $(a "$link" "$link")
+  Desktop app  $(a "$href" "Open in T3 Code on this computer")
+               or paste this in Settings > Environments > Add environment > Remote link:
+               $app
+
+  Or paste this token: $token
+
+TEXT

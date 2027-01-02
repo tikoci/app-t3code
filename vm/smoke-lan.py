@@ -1,11 +1,12 @@
-"""Drive `lan` on a smoke-test VM's console and check T3 on its LAN adapter.
+"""Drive `lan` on a smoke-test VM's console and check what each adapter lets in.
 
-    smoke-lan.py <console socket> <LAN adapter's port> <trusted adapter's port>
+    smoke-lan.py <console socket> <first port, see smoke.sh>
 
 Closed by default, open after `lan on`, and after `lan off` closed again, also
 for a connection that was already open. A dead adapter or a slow T3 must not
 pass for a closed one: the LAN adapter has its address first, every command
 must report success, and the trusted adapter must answer at the same moment.
+Anything else that agents start is open on the NAT adapter only.
 """
 
 import re
@@ -18,7 +19,7 @@ import time
 signal.alarm(900)  # ends the script whatever it waits for
 console = socket.socket(socket.AF_UNIX)
 console.connect(sys.argv[1])
-LAN, TRUSTED = int(sys.argv[2]), int(sys.argv[3])
+TRUSTED, LAN, NAT_8000, LAN_8000, USER_8000 = range(int(sys.argv[2]), int(sys.argv[2]) + 5)
 HEAD = b"GET / HTTP/1.1\r\nHost: smoke\r\n"
 output = b""
 
@@ -86,6 +87,11 @@ check(run(f"until ip -4 -o addr show {nic} | grep -q inet; do sleep 1; done", 12
 check(reachable(TRUSTED) and not reachable(LAN), "closed on the LAN adapter by default")
 check(run("lan on", 60) and reachable(LAN), "open after lan on")
 
+started = run("podman exec -d app-t3code python3 -m http.server 8000", 60)
+check(started and run("until curl -so /dev/null 127.0.0.1:8000; do sleep 1; done", 60), "an agent's service runs on port 8000")
+check(reachable(NAT_8000), "it is open on the NAT adapter")
+check(not reachable(LAN_8000) and not reachable(USER_8000), "it is closed on the LAN and user adapters, also with lan on")
+
 # Two half-sent requests, finished after `lan off`.
 with connect(LAN) as lan, connect(TRUSTED) as trusted:
     lan.sendall(HEAD)
@@ -95,3 +101,6 @@ with connect(LAN) as lan, connect(TRUSTED) as trusted:
     cut = not answers(lan, b"\r\n")
     check(answers(trusted, b"\r\n"), "an equally old connection on the trusted adapter still works")
     check(cut, "a connection that was open is cut by lan off")
+
+told = " && ".join(f"podman exec app-t3code grep -q 'in its own small VM' {f}" for f in ("/etc/claude-code/CLAUDE.md", "/etc/codex/config.toml"))
+check(run(told, 60), "Claude Code and Codex get the VM's agent note")

@@ -16,6 +16,9 @@ Network=host
 Volume=/srv/data/t3:/data
 # The same pairing help as the image, with instructions for this VM.
 Volume=/usr/local/share/appliance/routeros-pairing.js:/opt/t3code/client/routeros-pairing.js:ro
+# What agents are told about where they run: Claude Code and OpenCode, then Codex.
+Volume=/usr/local/share/appliance/agent/etc/t3app/agent-note.txt:/etc/t3app/agent-note.txt:ro
+Volume=/usr/local/share/appliance/agent/etc/codex/config.toml:/etc/codex/config.toml:ro
 AddDevice=/dev/net/tun
 AddDevice=-/dev/kvm
 AddCapability=NET_RAW NET_ADMIN
