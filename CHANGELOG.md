@@ -14,6 +14,10 @@ gives them their `-app.<N>` heading.
 
 ## Not yet numbered
 
+## 0.1.18-app.375 — 2027-01-02
+
+`sha-8b58df8`.
+
 - Hardening: no program in the image has a setuid or setgid bit any more
   (Debian's `su`, `mount`, `passwd` and others had one). T3, the agents
   and the tool groups don't need them. OpenSSH host-based login, which is off
